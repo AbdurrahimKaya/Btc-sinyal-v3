@@ -364,8 +364,7 @@ requestInProgress = true;
   }
 
   Widget timeButtons() {
-    const times = ['1m', '5m', '15m', '1h', '4h', '1d'];
-
+    const times = ['1m', '5m', '15m', '1h', '4h', '1d', '1M'];
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
       child: Row(
