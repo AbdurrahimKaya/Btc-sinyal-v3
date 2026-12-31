@@ -28,6 +28,9 @@ jobs:
           cache: true
 
       - name: Create Flutter Android project
+      - name: Add Android Internet Permission
+        run: |
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET"/>' android/app/src/main/AndroidManifest.xml
         run: flutter create --platforms=android --org com.btcsinyal .
 
       - name: Get Dependencies
