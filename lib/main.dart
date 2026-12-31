@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -29,6 +30,7 @@ class BtcSignalApp extends StatelessWidget {
     );
   }
 }
+
 class Candle {
   final double open;
   final double high;
@@ -51,6 +53,7 @@ class Candle {
     );
   }
 }
+
 class Dashboard extends StatefulWidget {
   const Dashboard({super.key});
 
@@ -61,9 +64,9 @@ class Dashboard extends StatefulWidget {
 class _DashboardState extends State<Dashboard> {
   String timeframe = '15m';
   List<Candle> candles = [];
-bool candlesLoading = false;
-String candleError = '';
-Timer? candleTimer;
+  bool candlesLoading = false;
+  String candleError = '';
+  Timer? candleTimer;
   int tab = 0;
 
   double? price;
@@ -83,14 +86,11 @@ Timer? candleTimer;
     loadMarketData();
     loadCandles();
 
-candleTimer = Timer.periodic(
-  const Duration(seconds: 15),
-  (timer) {
-    loadCandles();
-  },
-);
-    if (requestInProgress) return;
-requestInProgress = true;
+    candleTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => loadCandles(),
+    );
+
     refreshTimer = Timer.periodic(
       const Duration(seconds: 5),
       (_) => loadMarketData(),
@@ -105,6 +105,9 @@ requestInProgress = true;
   }
 
   Future<void> loadMarketData() async {
+    if (requestInProgress) return;
+    requestInProgress = true;
+
     try {
       final uri = Uri.parse(
         'https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=BTCUSDT',
@@ -117,7 +120,6 @@ requestInProgress = true;
       if (response.statusCode != 200) {
         throw Exception('Sunucu yanıtı: ${response.statusCode}');
       }
-      Future<void> loadCandles() async {
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
 
@@ -132,62 +134,72 @@ requestInProgress = true;
         loading = false;
         error = '';
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
 
       setState(() {
-      connected = false;
-      loading = false;
-      error = 'Bağlantı bekleniyor';
-    });
-  } finally {
-    requestInProgress = false;
-  }
-}
-if (candlesLoading) return;
-
-  setState(() {
-    candlesLoading = true;
-    candleError = '';
-  });
-
-  try {
-    final url = Uri.parse(
-      'https://fapi.binance.com/fapi/v1/klines'
-      '?symbol=BTCUSDT&interval=$timeframe&limit=80',
-    );
-
-    final response = await http.get(url);
-
-    if (response.statusCode != 200) {
-      throw Exception('Binance veri hatası: ${response.statusCode}');
-    }
-
-    final List<dynamic> data = jsonDecode(response.body);
-
-    final loadedCandles = data
-        .map((item) => Candle.fromJson(item as List<dynamic>))
-        .toList();
-
-    if (!mounted) return;
-
-    setState(() {
-      candles = loadedCandles;
-    });
-  } catch (e) {
-    if (!mounted) return;
-
-    setState(() {
-      candleError = 'Mum verileri yüklenemedi';
-    });
-  } finally {
-    if (mounted) {
-      setState(() {
-        candlesLoading = false;
+        connected = false;
+        loading = false;
+        error = 'Bağlantı bekleniyor';
       });
+    } finally {
+      requestInProgress = false;
     }
   }
+
+  Future<void> loadCandles() async {
+    if (candlesLoading) return;
+
+    setState(() {
+      candlesLoading = true;
+      candleError = '';
+    });
+
+    try {
+      final url = Uri.parse(
+        'https://fapi.binance.com/fapi/v1/klines'
+        '?symbol=BTCUSDT&interval=$timeframe&limit=80',
+      );
+
+      final response = await http
+          .get(url)
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode != 200) {
+        throw Exception('Binance veri hatası: ${response.statusCode}');
       }
+
+      final List<dynamic> data = jsonDecode(response.body) as List<dynamic>;
+
+      final loadedCandles = data
+          .map((item) => Candle.fromJson(item as List<dynamic>))
+          .toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        candles = loadedCandles;
+        candleError = '';
+      });
+    } catch (_) {
+      if (!mounted) return;
+
+      setState(() {
+        candleError = 'Mum verileri yüklenemedi';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          candlesLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> refreshAll() async {
+    await Future.wait([loadMarketData(), loadCandles()]);
+  }
+
   String money(double? value) {
     if (value == null) return '--';
     return value.toStringAsFixed(2);
@@ -200,7 +212,7 @@ if (candlesLoading) return;
         child: RefreshIndicator(
           color: gold,
           backgroundColor: panel,
-          onRefresh: loadMarketData,
+          onRefresh: refreshAll,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 20),
@@ -311,8 +323,7 @@ if (candlesLoading) return;
   }
 
   Widget market() {
-    final changeColor =
-        (change ?? 0) >= 0 ? green : red;
+    final changeColor = (change ?? 0) >= 0 ? green : red;
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
@@ -428,7 +439,7 @@ if (candlesLoading) return;
           Align(
             alignment: Alignment.centerRight,
             child: TextButton.icon(
-              onPressed: loadMarketData,
+              onPressed: refreshAll,
               icon: const Icon(Icons.refresh, size: 16, color: gold),
               label: const Text(
                 'YENİLE',
@@ -450,7 +461,10 @@ if (candlesLoading) return;
         children: times.map((item) {
           final active = timeframe == item;
           return GestureDetector(
-            onTap: () => setState(() => timeframe = item),
+            onTap: () {
+              setState(() => timeframe = item);
+              loadCandles();
+            },
             child: Container(
               padding: const EdgeInsets.symmetric(
                 horizontal: 11,
@@ -476,6 +490,12 @@ if (candlesLoading) return;
   }
 
   Widget chart() {
+    final statusText = candleError.isNotEmpty
+        ? candleError
+        : candles.isEmpty
+            ? 'Mum verileri yükleniyor...'
+            : 'Binance Futures canlı mum grafiği (${candles.length} mum)';
+
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.all(15),
@@ -505,13 +525,16 @@ if (candlesLoading) return;
           SizedBox(
             height: 180,
             width: double.infinity,
-            child: CustomPaint(painter: ChartPainter()),
+            child: CustomPaint(painter: ChartPainter(candles)),
           ),
           const SizedBox(height: 12),
-          const Text(
-            'Grafik henüz canlı mum verisine bağlı değil.',
+          Text(
+            statusText,
             textAlign: TextAlign.center,
-            style: TextStyle(color: muted, fontSize: 9),
+            style: TextStyle(
+              color: candleError.isNotEmpty ? red : muted,
+              fontSize: 9,
+            ),
           ),
         ],
       ),
@@ -529,7 +552,7 @@ if (candlesLoading) return;
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
           ),
           const SizedBox(height: 12),
-          Row(
+          const Row(
             children: [
               Expanded(
                 child: DirectionCard(
@@ -539,7 +562,7 @@ if (candlesLoading) return;
                   icon: Icons.trending_up,
                 ),
               ),
-              const SizedBox(width: 10),
+              SizedBox(width: 10),
               Expanded(
                 child: DirectionCard(
                   title: 'SHORT',
@@ -560,16 +583,16 @@ if (candlesLoading) return;
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
+        children: const [
+          Text(
             'TEKNİK ANALİZ',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
           ),
-          const SizedBox(height: 12),
-          const Indicator(title: 'RSI (14)', detail: 'Göreceli güç endeksi'),
-          const Indicator(title: 'MACD', detail: 'Trend ve momentum'),
-          const Indicator(title: 'EMA 9 / 21', detail: 'Üssel hareketli ortalama'),
-          const Indicator(
+          SizedBox(height: 12),
+          Indicator(title: 'RSI (14)', detail: 'Göreceli güç endeksi'),
+          Indicator(title: 'MACD', detail: 'Trend ve momentum'),
+          Indicator(title: 'EMA 9 / 21', detail: 'Üssel hareketli ortalama'),
+          Indicator(
             title: 'Bollinger Bands',
             detail: 'Volatilite analizi',
           ),
@@ -755,6 +778,10 @@ class Indicator extends StatelessWidget {
 }
 
 class ChartPainter extends CustomPainter {
+  final List<Candle> candles;
+
+  const ChartPainter(this.candles);
+
   @override
   void paint(Canvas canvas, Size size) {
     final grid = Paint()
@@ -766,52 +793,52 @@ class ChartPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
 
-    const values = [
-      0.70, 0.62, 0.68, 0.49, 0.55,
-      0.42, 0.51, 0.36, 0.44, 0.30,
-      0.39, 0.26, 0.33, 0.20, 0.29,
-      0.17, 0.24, 0.13, 0.20, 0.10,
-    ];
+    if (candles.isEmpty) return;
 
-    final path = Path();
-
-    for (int i = 0; i < values.length; i++) {
-      final x = size.width * i / (values.length - 1);
-      final y = size.height * values[i];
-
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
+    double minLow = candles.first.low;
+    double maxHigh = candles.first.high;
+    for (final c in candles) {
+      if (c.low < minLow) minLow = c.low;
+      if (c.high > maxHigh) maxHigh = c.high;
     }
 
-    final line = Paint()
-      ..color = gold
-      ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
+    final range = (maxHigh - minLow) == 0 ? 1.0 : (maxHigh - minLow);
+    final stepX = size.width / candles.length;
+    final bodyWidth = math.max(1.5, stepX * 0.62);
 
-    canvas.drawPath(path, line);
+    double toY(double price) =>
+        size.height - ((price - minLow) / range) * size.height;
 
-    final area = Path.from(path)
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
+    for (int i = 0; i < candles.length; i++) {
+      final c = candles[i];
+      final centerX = i * stepX + stepX / 2;
+      final isBull = c.close >= c.open;
+      final color = isBull ? green : red;
 
-    final fill = Paint()
-      ..shader = LinearGradient(
-        colors: [
-          gold.withValues(alpha: 0.20),
-          gold.withValues(alpha: 0.0),
-        ],
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+      final wickPaint = Paint()
+        ..color = color
+        ..strokeWidth = 1.1;
 
-    canvas.drawPath(area, fill);
+      canvas.drawLine(
+        Offset(centerX, toY(c.high)),
+        Offset(centerX, toY(c.low)),
+        wickPaint,
+      );
+
+      final topY = toY(math.max(c.open, c.close));
+      final bottomY = toY(math.min(c.open, c.close));
+      final rectHeight = math.max(1.5, bottomY - topY);
+
+      final bodyPaint = Paint()..color = color;
+      canvas.drawRect(
+        Rect.fromLTWH(centerX - bodyWidth / 2, topY, bodyWidth, rectHeight),
+        bodyPaint,
+      );
+    }
   }
 
   @override
-  bool shouldRepaint(covariant ChartPainter oldDelegate) => false;
+  bool shouldRepaint(covariant ChartPainter oldDelegate) {
+    return oldDelegate.candles != candles;
+  }
 }
