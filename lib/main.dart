@@ -50,11 +50,14 @@ class _DashboardState extends State<Dashboard> {
   bool connected = false;
   String error = '';
   Timer? refreshTimer;
+  bool requestInProgress = false;
 
   @override
   void initState() {
     super.initState();
     loadMarketData();
+    if (requestInProgress) return;
+requestInProgress = true;
     refreshTimer = Timer.periodic(
       const Duration(seconds: 5),
       (_) => loadMarketData(),
@@ -98,12 +101,14 @@ class _DashboardState extends State<Dashboard> {
       if (!mounted) return;
 
       setState(() {
-        connected = false;
-        loading = false;
-        error = 'Bağlantı bekleniyor';
-      });
-    }
+      connected = false;
+      loading = false;
+      error = 'Bağlantı bekleniyor';
+    });
+  } finally {
+    requestInProgress = false;
   }
+}
 
   String money(double? value) {
     if (value == null) return '--';
