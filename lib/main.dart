@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 void main() => runApp(const BtcSignalApp());
 
@@ -37,29 +41,104 @@ class _DashboardState extends State<Dashboard> {
   String timeframe = '15m';
   int tab = 0;
 
+  double? price;
+  double? change;
+  double? high;
+  double? low;
+
+  bool loading = true;
+  bool connected = false;
+  String error = '';
+  Timer? refreshTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    loadMarketData();
+    refreshTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => loadMarketData(),
+    );
+  }
+
+  @override
+  void dispose() {
+    refreshTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> loadMarketData() async {
+    try {
+      final uri = Uri.parse(
+        'https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=BTCUSDT',
+      );
+
+      final response = await http
+          .get(uri)
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode != 200) {
+        throw Exception('Sunucu yanıtı: ${response.statusCode}');
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+
+      if (!mounted) return;
+
+      setState(() {
+        price = double.parse(data['lastPrice'].toString());
+        change = double.parse(data['priceChangePercent'].toString());
+        high = double.parse(data['highPrice'].toString());
+        low = double.parse(data['lowPrice'].toString());
+        connected = true;
+        loading = false;
+        error = '';
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        connected = false;
+        loading = false;
+        error = 'Bağlantı bekleniyor';
+      });
+    }
+  }
+
+  String money(double? value) {
+    if (value == null) return '--';
+    return value.toStringAsFixed(2);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 20),
-          children: [
-            header(),
-            market(),
-            timeButtons(),
-            chart(),
-            direction(),
-            indicators(),
-            liquidation(),
-            const Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
-                'BTC SİNYAL • EĞİTİM VE PİYASA ANALİZİ',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: muted, fontSize: 9),
+        child: RefreshIndicator(
+          color: gold,
+          backgroundColor: panel,
+          onRefresh: loadMarketData,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 20),
+            children: [
+              header(),
+              market(),
+              timeButtons(),
+              chart(),
+              direction(),
+              indicators(),
+              liquidation(),
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Text(
+                  'BTC SİNYAL • EĞİTİM VE PİYASA ANALİZİ',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: muted, fontSize: 9),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
       bottomNavigationBar: NavigationBar(
@@ -135,10 +214,10 @@ class _DashboardState extends State<Dashboard> {
               ],
             ),
           ),
-          const Text(
-            'V3 PREMIUM',
+          Text(
+            connected ? '● CANLI' : '● BAĞLANIYOR',
             style: TextStyle(
-              color: gold,
+              color: connected ? green : gold,
               fontWeight: FontWeight.bold,
               fontSize: 10,
             ),
@@ -149,6 +228,9 @@ class _DashboardState extends State<Dashboard> {
   }
 
   Widget market() {
+    final changeColor =
+        (change ?? 0) >= 0 ? green : red;
+
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.all(18),
@@ -181,8 +263,8 @@ class _DashboardState extends State<Dashboard> {
               ),
               Spacer(),
               Text(
-                '● BEKLEMEDE',
-                style: TextStyle(color: gold, fontSize: 9),
+                'USDⓈ-M',
+                style: TextStyle(color: muted, fontSize: 9),
               ),
             ],
           ),
@@ -192,35 +274,84 @@ class _DashboardState extends State<Dashboard> {
             style: TextStyle(color: muted, fontSize: 10),
           ),
           const SizedBox(height: 6),
-          const Text(
-            '--.-- USDT',
-            style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Text(
+                  loading && price == null
+                      ? 'Yükleniyor...'
+                      : '${money(price)} USDT',
+                  style: const TextStyle(
+                    fontSize: 27,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              if (change != null)
+                Text(
+                  '${change! >= 0 ? '+' : ''}${change!.toStringAsFixed(2)}%',
+                  style: TextStyle(
+                    color: changeColor,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+            ],
           ),
-          const Text(
-            'Canlı Binance bağlantısı henüz kurulmadı',
-            style: TextStyle(color: gold, fontSize: 10),
+          const SizedBox(height: 8),
+          Text(
+            connected
+                ? 'Binance Futures verisi alınıyor'
+                : error.isNotEmpty
+                    ? error
+                    : 'Binance bağlantısı kuruluyor',
+            style: TextStyle(
+              color: connected ? green : gold,
+              fontSize: 10,
+            ),
           ),
           const SizedBox(height: 20),
           const Divider(color: Colors.white12),
           const SizedBox(height: 10),
-          const Row(
+          Row(
             children: [
-              Expanded(child: Info(label: '24S DEĞİŞİM', value: '--')),
+              Expanded(
+                child: Info(
+                  label: '24S DEĞİŞİM',
+                  value: change == null
+                      ? '--'
+                      : '${change!.toStringAsFixed(2)}%',
+                  color: changeColor,
+                ),
+              ),
               Expanded(
                 child: Info(
                   label: '24S YÜKSEK',
-                  value: '--',
+                  value: money(high),
                   color: green,
                 ),
               ),
               Expanded(
                 child: Info(
                   label: '24S DÜŞÜK',
-                  value: '--',
+                  value: money(low),
                   color: red,
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 15),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: loadMarketData,
+              icon: const Icon(Icons.refresh, size: 16, color: gold),
+              label: const Text(
+                'YENİLE',
+                style: TextStyle(color: gold, fontSize: 10),
+              ),
+            ),
           ),
         ],
       ),
@@ -296,7 +427,7 @@ class _DashboardState extends State<Dashboard> {
           ),
           const SizedBox(height: 12),
           const Text(
-            'Grafik tasarım ön izlemesidir. Canlı mum verisi bağlı değildir.',
+            'Grafik henüz canlı mum verisine bağlı değil.',
             textAlign: TextAlign.center,
             style: TextStyle(color: muted, fontSize: 9),
           ),
@@ -321,7 +452,7 @@ class _DashboardState extends State<Dashboard> {
               Expanded(
                 child: DirectionCard(
                   title: 'LONG',
-                  subtitle: 'Veri bekleniyor',
+                  subtitle: 'Analiz bekleniyor',
                   color: green,
                   icon: Icons.trending_up,
                 ),
@@ -330,7 +461,7 @@ class _DashboardState extends State<Dashboard> {
               Expanded(
                 child: DirectionCard(
                   title: 'SHORT',
-                  subtitle: 'Veri bekleniyor',
+                  subtitle: 'Analiz bekleniyor',
                   color: red,
                   icon: Icons.trending_down,
                 ),
@@ -561,9 +692,11 @@ class ChartPainter extends CustomPainter {
     ];
 
     final path = Path();
+
     for (int i = 0; i < values.length; i++) {
       final x = size.width * i / (values.length - 1);
       final y = size.height * values[i];
+
       if (i == 0) {
         path.moveTo(x, y);
       } else {
