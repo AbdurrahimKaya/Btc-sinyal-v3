@@ -27,11 +27,12 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Flutter Version
-        run: flutter --version
+      - name: Create Flutter Android project
+        run: flutter create --platforms=android --org com.btcsinyal .
 
       - name: Get Dependencies
         run: flutter pub get
+
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
