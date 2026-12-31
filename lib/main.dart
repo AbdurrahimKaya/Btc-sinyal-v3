@@ -29,7 +29,28 @@ class BtcSignalApp extends StatelessWidget {
     );
   }
 }
+class Candle {
+  final double open;
+  final double high;
+  final double low;
+  final double close;
 
+  const Candle({
+    required this.open,
+    required this.high,
+    required this.low,
+    required this.close,
+  });
+
+  factory Candle.fromJson(List<dynamic> json) {
+    return Candle(
+      open: double.parse(json[1].toString()),
+      high: double.parse(json[2].toString()),
+      low: double.parse(json[3].toString()),
+      close: double.parse(json[4].toString()),
+    );
+  }
+}
 class Dashboard extends StatefulWidget {
   const Dashboard({super.key});
 
@@ -39,6 +60,10 @@ class Dashboard extends StatefulWidget {
 
 class _DashboardState extends State<Dashboard> {
   String timeframe = '15m';
+  List<Candle> candles = [];
+bool candlesLoading = false;
+String candleError = '';
+Timer? candleTimer;
   int tab = 0;
 
   double? price;
@@ -56,6 +81,14 @@ class _DashboardState extends State<Dashboard> {
   void initState() {
     super.initState();
     loadMarketData();
+    loadCandles();
+
+candleTimer = Timer.periodic(
+  const Duration(seconds: 15),
+  (timer) {
+    loadCandles();
+  },
+);
     if (requestInProgress) return;
 requestInProgress = true;
     refreshTimer = Timer.periodic(
@@ -67,6 +100,7 @@ requestInProgress = true;
   @override
   void dispose() {
     refreshTimer?.cancel();
+    candleTimer?.cancel();
     super.dispose();
   }
 
@@ -83,6 +117,7 @@ requestInProgress = true;
       if (response.statusCode != 200) {
         throw Exception('Sunucu yanıtı: ${response.statusCode}');
       }
+      Future<void> loadCandles() async {
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
 
@@ -109,7 +144,50 @@ requestInProgress = true;
     requestInProgress = false;
   }
 }
+if (candlesLoading) return;
 
+  setState(() {
+    candlesLoading = true;
+    candleError = '';
+  });
+
+  try {
+    final url = Uri.parse(
+      'https://fapi.binance.com/fapi/v1/klines'
+      '?symbol=BTCUSDT&interval=$timeframe&limit=80',
+    );
+
+    final response = await http.get(url);
+
+    if (response.statusCode != 200) {
+      throw Exception('Binance veri hatası: ${response.statusCode}');
+    }
+
+    final List<dynamic> data = jsonDecode(response.body);
+
+    final loadedCandles = data
+        .map((item) => Candle.fromJson(item as List<dynamic>))
+        .toList();
+
+    if (!mounted) return;
+
+    setState(() {
+      candles = loadedCandles;
+    });
+  } catch (e) {
+    if (!mounted) return;
+
+    setState(() {
+      candleError = 'Mum verileri yüklenemedi';
+    });
+  } finally {
+    if (mounted) {
+      setState(() {
+        candlesLoading = false;
+      });
+    }
+  }
+      }
   String money(double? value) {
     if (value == null) return '--';
     return value.toStringAsFixed(2);
