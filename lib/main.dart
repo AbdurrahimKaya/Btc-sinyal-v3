@@ -1,635 +1,288 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
-void main() => runApp(const BtcSignalApp());
-
-const bg = Color(0xFF080B12);
-const panel = Color(0xFF111722);
-const gold = Color(0xFFF0B90B);
-const green = Color(0xFF00C087);
-const red = Color(0xFFF6465D);
-const muted = Color(0xFF8993A4);
-
-class BtcSignalApp extends StatelessWidget {
-  const BtcSignalApp({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'BTC Sinyal',
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: bg,
-        colorScheme: const ColorScheme.dark(primary: gold),
-      ),
-      home: const Dashboard(),
-    );
-  }
-}
+final notif = FlutterLocalNotificationsPlugin();
 
 class Candle {
-  final double open;
-  final double high;
-  final double low;
-  final double close;
-
-  const Candle({
-    required this.open,
-    required this.high,
-    required this.low,
-    required this.close,
-  });
-
-  factory Candle.fromJson(List<dynamic> json) {
-    return Candle(
-      open: double.parse(json[1].toString()),
-      high: double.parse(json[2].toString()),
-      low: double.parse(json[3].toString()),
-      close: double.parse(json[4].toString()),
-    );
-  }
+  double o, h, l, c;
+  int t;
+  Candle(this.t, this.o, this.h, this.l, this.c);
 }
 
-class TechnicalSnapshot {
-  final double? rsi14;
-  final double? ema9;
-  final double? ema21;
-  final double? macdLine;
-  final double? macdSignal;
-  final double? bbUpper;
-  final double? bbMiddle;
-  final double? bbLower;
-  final String bias;
-  final String summary;
-  final double score;
+class Sig {
+  bool long;
+  double entry, sl, tp1, tp2;
+  int idx;
+  Sig(this.long, this.entry, this.sl, this.tp1, this.tp2, this.idx);
+}
 
-  const TechnicalSnapshot({
-    required this.rsi14,
-    required this.ema9,
-    required this.ema21,
-    required this.macdLine,
-    required this.macdSignal,
-    required this.bbUpper,
-    required this.bbMiddle,
-    required this.bbLower,
-    required this.bias,
-    required this.summary,
-    required this.score,
-  });
+class Liq {
+  double price, usd;
+  bool longLiq;
+  Liq(this.price, this.usd, this.longLiq);
+}
 
-  static List<double> _emaSeries(List<double> values, int period) {
-    if (values.isEmpty || values.length < period) return [];
-    final k = 2.0 / (period + 1);
-    double seed = 0;
-    for (int i = 0; i < period; i++) {
-      seed += values[i];
-    }
-    double ema = seed / period;
-    final series = <double>[ema];
-    for (int i = period; i < values.length; i++) {
-      ema = values[i] * k + ema * (1 - k);
-      series.add(ema);
-    }
-    return series;
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const MaterialApp(debugShowCheckedModeBanner: false, home: Home()));
+}
+
+class Home extends StatefulWidget {
+  const Home({super.key});
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  List<Candle> cs = [];
+  List<Sig> sigs = [];
+  List<Liq> liqs = [];
+  Sig? last;
+  WebSocketChannel? kch, lch;
+  String durum = 'Baslatiliyor...';
+
+  @override
+  void initState() {
+    super.initState();
+    initNotif();
+    start();
   }
 
-  static double? _calcRsi(List<double> closes, int period) {
-    if (closes.length <= period) return null;
-    double gains = 0;
-    double losses = 0;
-    for (int i = 1; i <= period; i++) {
-      final diff = closes[i] - closes[i - 1];
-      if (diff >= 0) {
-        gains += diff;
+  Future<void> initNotif() async {
+    try {
+      await notif.initialize(const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+      await notif
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
+    } catch (e) {
+      durum = 'Bildirim hatasi: $e';
+    }
+  }
+
+  Future<void> start() async {
+    try {
+      if (mounted) setState(() => durum = 'Veri cekiliyor...');
+      final r = await http
+          .get(Uri.parse(
+              'https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=5m&limit=200'))
+          .timeout(const Duration(seconds: 15));
+      if (r.statusCode != 200) {
+        throw 'HTTP ${r.statusCode}';
+      }
+      final List d = jsonDecode(r.body);
+      cs = d
+          .map((e) => Candle(e[0], double.parse(e[1]), double.parse(e[2]),
+              double.parse(e[3]), double.parse(e[4])))
+          .toList();
+      analyze(false);
+      if (mounted) setState(() => durum = 'Canli');
+      kch?.sink.close();
+      lch?.sink.close();
+      kch = WebSocketChannel.connect(
+          Uri.parse('wss://fstream.binance.com/ws/btcusdt@kline_5m'));
+      kch!.stream.listen((m) {
+        final k = jsonDecode(m)['k'];
+        final c = Candle(k['t'], double.parse(k['o']), double.parse(k['h']),
+            double.parse(k['l']), double.parse(k['c']));
+        if (cs.last.t == c.t) {
+          cs[cs.length - 1] = c;
+        } else {
+          cs.add(c);
+          if (cs.length > 300) cs.removeAt(0);
+        }
+        if (k['x'] == true) analyze(true);
+        if (mounted) setState(() => durum = 'Canli: ${c.c.toStringAsFixed(1)}');
+      }, onDone: reconnect, onError: (_) => reconnect());
+      lch = WebSocketChannel.connect(
+          Uri.parse('wss://fstream.binance.com/ws/btcusdt@forceOrder'));
+      lch!.stream.listen((m) {
+        final o = jsonDecode(m)['o'];
+        final p = double.parse(o['ap'] == '0' ? o['p'] : o['ap']);
+        final q = double.parse(o['q']);
+        liqs.insert(0, Liq(p, p * q, o['S'] == 'SELL'));
+        if (liqs.length > 40) liqs.removeLast();
+        if (mounted) setState(() {});
+      }, onError: (_) {});
+    } catch (e) {
+      if (mounted) setState(() => durum = 'Hata: $e');
+      reconnect();
+    }
+  }
+
+  void reconnect() {
+    Future.delayed(const Duration(seconds: 5), () {
+      if (mounted) start();
+    });
+  }
+
+  List<double> ema(List<double> v, int n) {
+    final k = 2 / (n + 1);
+    final o = <double>[v[0]];
+    for (var i = 1; i < v.length; i++) {
+      o.add(v[i] * k + o[i - 1] * (1 - k));
+    }
+    return o;
+  }
+
+  double rsi(List<double> v, int n) {
+    double g = 0, l = 0;
+    for (var i = v.length - n; i < v.length; i++) {
+      final d = v[i] - v[i - 1];
+      if (d > 0) {
+        g += d;
       } else {
-        losses += -diff;
+        l -= d;
       }
     }
-    double avgGain = gains / period;
-    double avgLoss = losses / period;
-
-    for (int i = period + 1; i < closes.length; i++) {
-      final diff = closes[i] - closes[i - 1];
-      final gain = diff > 0 ? diff : 0.0;
-      final loss = diff < 0 ? -diff : 0.0;
-      avgGain = (avgGain * (period - 1) + gain) / period;
-      avgLoss = (avgLoss * (period - 1) + loss) / period;
-    }
-
-    if (avgLoss == 0) return 100;
-    final rs = avgGain / avgLoss;
-    return 100 - (100 / (1 + rs));
+    if (l == 0) return 100;
+    return 100 - 100 / (1 + g / l);
   }
 
-  factory TechnicalSnapshot.fromCandles(List<Candle> candles) {
-    if (candles.length < 26) {
-      return const TechnicalSnapshot(
-        rsi14: null,
-        ema9: null,
-        ema21: null,
-        macdLine: null,
-        macdSignal: null,
-        bbUpper: null,
-        bbMiddle: null,
-        bbLower: null,
-        bias: 'BEKLEMEDE',
-        summary: 'Yeterli mum verisi bekleniyor',
-        score: 0,
-      );
+  double atr(int n) {
+    double s = 0;
+    for (var i = cs.length - n; i < cs.length; i++) {
+      final pc = cs[i - 1].c;
+      final tr = [cs[i].h - cs[i].l, (cs[i].h - pc).abs(), (cs[i].l - pc).abs()]
+          .reduce((a, b) => a > b ? a : b);
+      s += tr;
     }
-
-    final closes = candles.map((c) => c.close).toList();
-    final lastClose = closes.last;
-
-    final rsi = _calcRsi(closes, 14);
-    final ema9Series = _emaSeries(closes, 9);
-    final ema21Series = _emaSeries(closes, 21);
-    final ema9 = ema9Series.isNotEmpty ? ema9Series.last : null;
-    final ema21 = ema21Series.isNotEmpty ? ema21Series.last : null;
-
-    final ema12Series = _emaSeries(closes, 12);
-    final ema26Series = _emaSeries(closes, 26);
-    double? macdLine;
-    double? macdSignal;
-    if (ema12Series.isNotEmpty && ema26Series.isNotEmpty) {
-      final offset = ema12Series.length - ema26Series.length;
-      final macdSeries = <double>[];
-      for (int i = 0; i < ema26Series.length; i++) {
-        macdSeries.add(ema12Series[i + offset] - ema26Series[i]);
-      }
-      macdLine = macdSeries.last;
-      final sigSeries = _emaSeries(macdSeries, 9);
-      if (sigSeries.isNotEmpty) {
-        macdSignal = sigSeries.last;
-      }
-    }
-
-    double? bbUpper;
-    double? bbMiddle;
-    double? bbLower;
-    if (closes.length >= 20) {
-      final window = closes.sublist(closes.length - 20);
-      final mean = window.reduce((a, b) => a + b) / window.length;
-      double variance = 0;
-      for (final v in window) {
-        final d = v - mean;
-        variance += d * d;
-      }
-      final stdDev = math.sqrt(variance / window.length);
-      bbMiddle = mean;
-      bbUpper = mean + 2 * stdDev;
-      bbLower = mean - 2 * stdDev;
-    }
-
-    double score = 0;
-    if (ema9 != null && ema21 != null) {
-      score += ema9 >= ema21 ? 1.5 : -1.5;
-    }
-    if (macdLine != null && macdSignal != null) {
-      score += macdLine >= macdSignal ? 1.0 : -1.0;
-    }
-    if (rsi != null) {
-      if (rsi < 30) {
-        score += 1.5;
-      } else if (rsi > 70) {
-        score -= 1.5;
-      } else if (rsi > 52) {
-        score += 0.5;
-      } else if (rsi < 48) {
-        score -= 0.5;
-      }
-    }
-    if (bbLower != null && bbUpper != null) {
-      if (lastClose <= bbLower) {
-        score += 0.8;
-      } else if (lastClose >= bbUpper) {
-        score -= 0.8;
-      }
-    }
-
-    String bias = 'NÖTR';
-    String summary = 'Momentum dengeli';
-    if (score >= 1.5) {
-      bias = 'LONG';
-      summary = 'Alıcı baskısı ve pozitif trend';
-    } else if (score <= -1.5) {
-      bias = 'SHORT';
-      summary = 'Satıcı baskısı ve negatif trend';
-    }
-
-    return TechnicalSnapshot(
-      rsi14: rsi,
-      ema9: ema9,
-      ema21: ema21,
-      macdLine: macdLine,
-      macdSignal: macdSignal,
-      bbUpper: bbUpper,
-      bbMiddle: bbMiddle,
-      bbLower: bbLower,
-      bias: bias,
-            children: [
-              const Expanded(
-                child: Text(
-                  'PİYASA YÖNÜ',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                ),
-              ),
-              Text(
-                '${snap.bias} • ${snap.score >= 0 ? '+' : ''}${snap.score.toStringAsFixed(1)}',
-                style: TextStyle(
-                  color: isLong ? green : isShort ? red : gold,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 11,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: DirectionCard(
-                  title: 'LONG',
-                  subtitle: isLong ? snap.summary : 'Destek / onay bekleniyor',
-                  color: green,
-                  icon: Icons.trending_up,
-                  highlighted: isLong,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: DirectionCard(
-                  title: 'SHORT',
-                  subtitle: isShort ? snap.summary : 'Direnç / onay bekleniyor',
-                  color: red,
-                  icon: Icons.trending_down,
-                  highlighted: isShort,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
+    return s / n;
   }
 
-  Widget indicators(TechnicalSnapshot snap) {
-    final rsiText =
-        snap.rsi14 == null ? '--' : snap.rsi14!.toStringAsFixed(1);
-    final rsiDetail = snap.rsi14 == null
-        ? 'Göreceli güç endeksi'
-        : snap.rsi14! >= 70
-            ? 'Aşırı alım bölgesi'
-            : snap.rsi14! <= 30
-                ? 'Aşırı satım bölgesi'
-                : 'Nötr / momentum bölgesi';
-
-    final macdText = (snap.macdLine == null || snap.macdSignal == null)
-        ? '--'
-        : '${snap.macdLine! >= 0 ? '+' : ''}${snap.macdLine!.toStringAsFixed(1)}';
-    final macdDetail = (snap.macdLine == null || snap.macdSignal == null)
-        ? 'Trend ve momentum'
-        : snap.macdLine! >= snap.macdSignal
-            ? 'Sinyal çizgisi üzerinde (Pozitif)'
-            : 'Sinyal çizgisi altında (Negatif)';
-
-    final emaText = (snap.ema9 == null || snap.ema21 == null)
-        ? '--'
-        : '${money(snap.ema9)} / ${money(snap.ema21)}';
-    final emaDetail = (snap.ema9 == null || snap.ema21 == null)
-        ? 'Üssel hareketli ortalama'
-        : snap.ema9! >= snap.ema21
-            ? 'EMA 9 > EMA 21 (Yükseliş)'
-            : 'EMA 9 < EMA 21 (Düşüş)';
-
-    final bbText = (snap.bbLower == null || snap.bbUpper == null)
-        ? '--'
-        : '${money(snap.bbLower)} - ${money(snap.bbUpper)}';
-    final bbDetail = snap.bbMiddle == null
-        ? 'Volatilite analizi'
-        : 'Orta bant: ${money(snap.bbMiddle)}';
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'TEKNİK ANALİZ',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-          ),
-          const SizedBox(height: 12),
-          Indicator(
-            title: 'RSI (14)',
-            detail: rsiDetail,
-            value: rsiText,
-            valueColor: snap.rsi14 == null
-                ? gold
-                : snap.rsi14! >= 70
-                    ? red
-                    : snap.rsi14! <= 30
-                        ? green
-                        : gold,
-          ),
-          Indicator(
-            title: 'MACD',
-            detail: macdDetail,
-            value: macdText,
-            valueColor: (snap.macdLine != null &&
-                    snap.macdSignal != null &&
-                    snap.macdLine! >= snap.macdSignal)
-                ? green
-                : red,
-          ),
-          Indicator(
-            title: 'EMA 9 / 21',
-            detail: emaDetail,
-            value: emaText,
-            valueColor: (snap.ema9 != null &&
-                    snap.ema21 != null &&
-                    snap.ema9! >= snap.ema21)
-                ? green
-                : red,
-          ),
-          Indicator(
-            title: 'Bollinger Bands',
-            detail: bbDetail,
-            value: bbText,
-            valueColor: gold,
-          ),
-        ],
-      ),
-    );
+  void analyze(bool notify) {
+    final cl = cs.map((e) => e.c).toList();
+    final a = ema(cl, 9), b = ema(cl, 21);
+    final n = cl.length - 1;
+    final r = rsi(cl, 14);
+    final x = atr(14);
+    final up = a[n - 1] <= b[n - 1] && a[n] > b[n] && r > 50 && r < 70;
+    final dn = a[n - 1] >= b[n - 1] && a[n] < b[n] && r < 50 && r > 30;
+    if (!up && !dn) return;
+    final e = cl[n];
+    final s = up
+        ? Sig(true, e, e - 1.5 * x, e + 2.25 * x, e + 4.5 * x, n)
+        : Sig(false, e, e + 1.5 * x, e - 2.25 * x, e - 4.5 * x, n);
+    last = s;
+    sigs.add(s);
+    if (notify) {
+      final t = s.long ? 'LONG sinyali' : 'SHORT sinyali';
+      final body =
+          'Giris ${s.entry.toStringAsFixed(0)}  SL ${s.sl.toStringAsFixed(0)}\nTP1 ${s.tp1.toStringAsFixed(0)}  Hedef ${s.tp2.toStringAsFixed(0)}';
+      notif.show(
+          DateTime.now().millisecondsSinceEpoch ~/ 1000,
+          t,
+          body,
+          const NotificationDetails(
+              android: AndroidNotificationDetails('sinyal', 'Sinyaller',
+                  importance: Importance.max,
+                  priority: Priority.high,
+                  styleInformation: BigTextStyleInformation(''))));
+    }
   }
 
-  Widget liquidation(TechnicalSnapshot snap) {
-    final longPressure = snap.score < 0
-        ? 'Yüksek Risk'
-        : snap.score > 0
-            ? 'Düşük / Dengeli'
-            : 'Bekleniyor';
-    final shortPressure = snap.score > 0
-        ? 'Yüksek Risk'
-        : snap.score < 0
-            ? 'Düşük / Dengeli'
-            : 'Bekleniyor';
-
-    return Container(
-      margin: const EdgeInsets.all(16),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white10),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'LİKİDASYON AKIŞI',
-            style: TextStyle(
-              color: gold,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(title: Text('BTCUSDT 5dk'), backgroundColor: Colors.grey[900]),
+      body: cs.isEmpty
+          ? Center(
+              child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(durum,
+                      style: const TextStyle(color: Colors.white, fontSize: 16))))
+          : Column(children: [
+              Container(
+                  color: Colors.grey[900],
+                  padding: const EdgeInsets.all(4),
+                  width: double.infinity,
+                  child: Text(durum, style: const TextStyle(color: Colors.white70))),
               Expanded(
-                child: Info(
-                  label: 'LONG LİKİDASYON',
-                  value: longPressure,
-                  color: green,
-                ),
-              ),
-              Expanded(
-                child: Info(
-                  label: 'SHORT LİKİDASYON',
-                  value: shortPressure,
-                  color: red,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            'Not: Gerçek zamanlı order-book/forceOrder akışı henüz bağlı değil; yön baskısı mum göstergelerinden türetilmiştir.',
-            style: TextStyle(color: muted, fontSize: 10),
-          ),
-        ],
-      ),
+                  child: CustomPaint(
+                      size: Size.infinite, painter: Chart(cs, sigs, liqs, last))),
+              if (last != null)
+                Container(
+                    color: Colors.grey[900],
+                    padding: const EdgeInsets.all(8),
+                    width: double.infinity,
+                    child: Text(
+                        '${last!.long ? 'LONG' : 'SHORT'}  Giris ${last!.entry.toStringAsFixed(0)}  SL ${last!.sl.toStringAsFixed(0)}  TP1 ${last!.tp1.toStringAsFixed(0)}  Hedef ${last!.tp2.toStringAsFixed(0)}',
+                        style: TextStyle(
+                            color: last!.long ? Colors.green : Colors.red))),
+            ]),
     );
   }
 }
 
-class Info extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color color;
-
-  const Info({
-    super.key,
-    required this.label,
-    required this.value,
-    this.color = muted,
-  });
+class Chart extends CustomPainter {
+  final List<Candle> cs;
+  final List<Sig> sigs;
+  final List<Liq> liqs;
+  final Sig? last;
+  Chart(this.cs, this.sigs, this.liqs, this.last);
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(color: muted, fontSize: 8)),
-        const SizedBox(height: 6),
-        Text(
-          value,
-          style: TextStyle(
-            color: color,
-            fontSize: 11,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class DirectionCard extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final Color color;
-  final IconData icon;
-  final bool highlighted;
-
-  const DirectionCard({
-    super.key,
-    required this.title,
-    required this.subtitle,
-    required this.color,
-    required this.icon,
-    this.highlighted = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(
-        color: highlighted ? color.withValues(alpha: 0.10) : panel,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: color.withValues(alpha: highlighted ? 0.85 : 0.35),
-          width: highlighted ? 1.5 : 1,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: color, size: 25),
-          const SizedBox(height: 10),
-          Text(
-            title,
-            style: TextStyle(
-              color: color,
-              fontWeight: FontWeight.bold,
-              fontSize: 16,
-            ),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            subtitle,
-            style: const TextStyle(color: muted, fontSize: 10),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class Indicator extends StatelessWidget {
-  final String title;
-  final String detail;
-  final String value;
-  final Color valueColor;
-
-  const Indicator({
-    super.key,
-    required this.title,
-    required this.detail,
-    this.value = '--',
-    this.valueColor = gold,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.analytics_outlined, color: gold),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                Text(
-                  detail,
-                  style: const TextStyle(color: muted, fontSize: 9),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            value,
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              color: valueColor,
-              fontWeight: FontWeight.bold,
-              fontSize: 11,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class ChartPainter extends CustomPainter {
-  final List<Candle> candles;
-
-  const ChartPainter(this.candles);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final grid = Paint()
-      ..color = Colors.white.withValues(alpha: 0.07)
-      ..strokeWidth = 1;
-
-    for (int i = 0; i < 5; i++) {
-      final y = size.height * i / 4;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+  void paint(Canvas cv, Size sz) {
+    final v = cs.length > 80 ? cs.sublist(cs.length - 80) : cs;
+    final off = cs.length - v.length;
+    double hi = v.map((e) => e.h).reduce((a, b) => a > b ? a : b);
+    double lo = v.map((e) => e.l).reduce((a, b) => a < b ? a : b);
+    if (last != null) {
+      for (final p in [last!.sl, last!.tp1, last!.tp2]) {
+        if (p > hi) hi = p;
+        if (p < lo) lo = p;
+      }
     }
-
-    if (candles.isEmpty) return;
-
-    double minLow = candles.first.low;
-    double maxHigh = candles.first.high;
-    for (final c in candles) {
-      if (c.low < minLow) minLow = c.low;
-      if (c.high > maxHigh) maxHigh = c.high;
+    final pad = (hi - lo) * 0.05;
+    hi += pad;
+    lo -= pad;
+    double y(double p) => sz.height * (hi - p) / (hi - lo);
+    final w = sz.width / v.length;
+    for (var i = 0; i < v.length; i++) {
+      final c = v[i];
+      final col = c.c >= c.o ? Colors.green : Colors.red;
+      final p = Paint()..color = col..strokeWidth = 1;
+      final x = i * w + w / 2;
+      cv.drawLine(Offset(x, y(c.h)), Offset(x, y(c.l)), p);
+      cv.drawRect(Rect.fromLTRB(i * w + 1, y(c.o > c.c ? c.o : c.c), (i + 1) * w - 1, y(c.o > c.c ? c.c : c.o) + 1), p);
     }
-
-    final range = (maxHigh - minLow) == 0 ? 1.0 : (maxHigh - minLow);
-    final stepX = size.width / candles.length;
-    final bodyWidth = math.max(1.5, stepX * 0.62);
-
-    double toY(double price) =>
-        size.height - ((price - minLow) / range) * size.height;
-
-    for (int i = 0; i < candles.length; i++) {
-      final c = candles[i];
-      final centerX = i * stepX + stepX / 2;
-      final isBull = c.close >= c.open;
-      final color = isBull ? green : red;
-
-      final wickPaint = Paint()
-        ..color = color
-        ..strokeWidth = 1.1;
-
-      canvas.drawLine(
-        Offset(centerX, toY(c.high)),
-        Offset(centerX, toY(c.low)),
-        wickPaint,
-      );
-
-      final topY = toY(math.max(c.open, c.close));
-      final bottomY = toY(math.min(c.open, c.close));
-      final rectHeight = math.max(1.5, bottomY - topY);
-
-      final bodyPaint = Paint()..color = color;
-      canvas.drawRect(
-        Rect.fromLTWH(centerX - bodyWidth / 2, topY, bodyWidth, rectHeight),
-        bodyPaint,
-      );
+    for (final l in liqs) {
+      if (l.price < lo || l.price > hi) continue;
+      final p = Paint()
+        ..color = (l.longLiq ? Colors.orange : Colors.cyan).withOpacity(0.6)
+        ..strokeWidth = (l.usd / 50000).clamp(1.0, 6.0);
+      cv.drawLine(Offset(0, y(l.price)), Offset(sz.width, y(l.price)), p);
+    }
+    for (final s in sigs) {
+      final i = s.idx - off;
+      if (i < 0 || i >= v.length) continue;
+      final tp = TextPainter(
+          text: TextSpan(
+              text: s.long ? 'L' : 'S',
+              style: TextStyle(color: s.long ? Colors.greenAccent : Colors.redAccent, fontSize: 16, fontWeight: FontWeight.bold)),
+          textDirection: TextDirection.ltr)
+        ..layout();
+      tp.paint(cv, Offset(i * w, y(s.entry) + (s.long ? 8 : -24)));
+    }
+    if (last != null) {
+      void line(double p, Color c, String t) {
+        cv.drawLine(Offset(0, y(p)), Offset(sz.width, y(p)), Paint()..color = c..strokeWidth = 1.5);
+        final tp = TextPainter(text: TextSpan(text: '$t ${p.toStringAsFixed(0)}', style: TextStyle(color: c, fontSize: 11)), textDirection: TextDirection.ltr)..layout();
+        tp.paint(cv, Offset(4, y(p) - 14));
+      }
+      line(last!.entry, Colors.white, 'Giris');
+      line(last!.sl, Colors.redAccent, 'SL');
+      line(last!.tp1, Colors.lightGreen, 'TP1');
+      line(last!.tp2, Colors.green, 'Hedef');
     }
   }
 
   @override
-  bool shouldRepaint(covariant ChartPainter oldDelegate) {
-    return oldDelegate.candles != candles;
-  }
+  bool shouldRepaint(covariant CustomPainter old) => true;
 }
