@@ -1,16 +1,13 @@
-
 import 'package:flutter/material.dart';
 
-void main() {
-  runApp(const BtcSignalApp());
-}
+void main() => runApp(const BtcSignalApp());
 
-const Color bg = Color(0xFF080B12);
-const Color panel = Color(0xFF111722);
-const Color gold = Color(0xFFF0B90B);
-const Color green = Color(0xFF00C087);
-const Color red = Color(0xFFF6465D);
-const Color muted = Color(0xFF8993A4);
+const bg = Color(0xFF080B12);
+const panel = Color(0xFF111722);
+const gold = Color(0xFFF0B90B);
+const green = Color(0xFF00C087);
+const red = Color(0xFFF6465D);
+const muted = Color(0xFF8993A4);
 
 class BtcSignalApp extends StatelessWidget {
   const BtcSignalApp({super.key});
@@ -19,74 +16,103 @@ class BtcSignalApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'BTC Sinyal V3',
-      theme: ThemeData(
-        brightness: Brightness.dark,
+      title: 'BTC Sinyal',
+      theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: bg,
-        colorScheme: const ColorScheme.dark(
-          primary: gold,
-          secondary: green,
-        ),
-        useMaterial3: true,
+        colorScheme: const ColorScheme.dark(primary: gold),
       ),
-      home: const DashboardScreen(),
+      home: const Dashboard(),
     );
   }
 }
 
-class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+class Dashboard extends StatefulWidget {
+  const Dashboard({super.key});
 
   @override
-  State<DashboardScreen> createState() => _DashboardScreenState();
+  State<Dashboard> createState() => _DashboardState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
-  String selectedTime = '15m';
-  int selectedTab = 0;
-
-  final List<String> timeframes = [
-    '1m', '5m', '15m', '1h', '4h', '1d'
-  ];
+class _DashboardState extends State<Dashboard> {
+  String timeframe = '15m';
+  int tab = 0;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(child: _header()),
-            SliverToBoxAdapter(child: _marketCard()),
-            SliverToBoxAdapter(child: _timeframes()),
-            SliverToBoxAdapter(child: _chartCard()),
-            SliverToBoxAdapter(child: _directionCard()),
-            SliverToBoxAdapter(child: _indicatorSection()),
-            SliverToBoxAdapter(child: _liquidationCard()),
-            SliverToBoxAdapter(child: _footer()),
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 20),
+          children: [
+            header(),
+            market(),
+            timeButtons(),
+            chart(),
+            direction(),
+            indicators(),
+            liquidation(),
+            const Padding(
+              padding: EdgeInsets.all(20),
+              child: Text(
+                'BTC SİNYAL • EĞİTİM VE PİYASA ANALİZİ',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: muted, fontSize: 9),
+              ),
+            ),
           ],
         ),
       ),
-      bottomNavigationBar: _bottomNavigation(),
+      bottomNavigationBar: NavigationBar(
+        backgroundColor: panel,
+        indicatorColor: gold.withValues(alpha: 0.15),
+        selectedIndex: tab,
+        onDestinationSelected: (value) {
+          setState(() => tab = value);
+          if (value != 0) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Bu bölüm sonraki aşamada hazırlanacak.'),
+              ),
+            );
+          }
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.dashboard_outlined),
+            label: 'Panel',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.bolt_outlined),
+            label: 'Sinyaller',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.waterfall_chart),
+            label: 'Likidasyon',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            label: 'Ayarlar',
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _header() {
+  Widget header() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+      padding: const EdgeInsets.all(18),
       child: Row(
         children: [
           Container(
-            width: 43,
-            height: 43,
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: gold.withOpacity(0.13),
+              color: gold.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(13),
-              border: Border.all(color: gold.withOpacity(0.4)),
             ),
             child: const Icon(
-              Icons.candlestick_chart,
+              Icons.currency_bitcoin,
               color: gold,
-              size: 27,
+              size: 30,
             ),
           ),
           const SizedBox(width: 12),
@@ -104,38 +130,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 Text(
                   'PRO ANALİZ PLATFORMU',
-                  style: TextStyle(
-                    fontSize: 9,
-                    color: muted,
-                    letterSpacing: 2,
-                  ),
+                  style: TextStyle(color: muted, fontSize: 9),
                 ),
               ],
             ),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 10,
-              vertical: 7,
-            ),
-            decoration: BoxDecoration(
-              color: panel,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white12),
-            ),
-            child: const Row(
-              children: [
-                Icon(Icons.circle, size: 7, color: gold),
-                SizedBox(width: 6),
-                Text(
-                  'V3 PREMIUM',
-                  style: TextStyle(
-                    color: gold,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
+          const Text(
+            'V3 PREMIUM',
+            style: TextStyle(
+              color: gold,
+              fontWeight: FontWeight.bold,
+              fontSize: 10,
             ),
           ),
         ],
@@ -143,47 +148,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _marketCard() {
+  Widget market() {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFF1A2332), Color(0xFF101722)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+          colors: [Color(0xFF1A2637), panel],
         ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white10),
+        borderRadius: BorderRadius.circular(19),
+        border: Border.all(color: Colors.white12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          const Row(
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: gold.withOpacity(0.15),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.currency_bitcoin,
-                  color: gold,
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 10),
-              const Column(
+              Icon(Icons.currency_bitcoin, color: gold, size: 28),
+              SizedBox(width: 8),
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     'BTC / USDT',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 15,
-                    ),
+                    style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   Text(
                     'BINANCE FUTURES',
@@ -191,56 +179,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ],
               ),
-              const Spacer(),
-              _statusChip(),
+              Spacer(),
+              Text(
+                '● BEKLEMEDE',
+                style: TextStyle(color: gold, fontSize: 9),
+              ),
             ],
           ),
           const SizedBox(height: 25),
           const Text(
             'ANLIK BTC FİYATI',
-            style: TextStyle(
-              color: muted,
-              fontSize: 10,
-              letterSpacing: 1.5,
-            ),
+            style: TextStyle(color: muted, fontSize: 10),
           ),
-          const SizedBox(height: 7),
+          const SizedBox(height: 6),
           const Text(
-            '---.-- USDT',
-            style: TextStyle(
-              fontSize: 34,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -1,
-            ),
+            '--.-- USDT',
+            style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 5),
           const Text(
-            'Binance bağlantısı bekleniyor',
-            style: TextStyle(color: gold, fontSize: 11),
+            'Canlı Binance bağlantısı henüz kurulmadı',
+            style: TextStyle(color: gold, fontSize: 10),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 20),
           const Divider(color: Colors.white12),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           const Row(
             children: [
+              Expanded(child: Info(label: '24S DEĞİŞİM', value: '--')),
               Expanded(
-                child: _MarketInfo(
-                  label: '24 SAAT DEĞİŞİM',
-                  value: '--',
-                  color: muted,
-                ),
-              ),
-              Expanded(
-                child: _MarketInfo(
+                child: Info(
                   label: '24S YÜKSEK',
-                  value: '---',
+                  value: '--',
                   color: green,
                 ),
               ),
               Expanded(
-                child: _MarketInfo(
+                child: Info(
                   label: '24S DÜŞÜK',
-                  value: '---',
+                  value: '--',
                   color: red,
                 ),
               ),
@@ -251,51 +227,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _statusChip() {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 9,
-        vertical: 6,
-      ),
-      decoration: BoxDecoration(
-        color: gold.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: const Text(
-        '● BEKLEMEDE',
-        style: TextStyle(
-          color: gold,
-          fontSize: 9,
-          fontWeight: FontWeight.bold,
-        ),
-      ),
-    );
-  }
+  Widget timeButtons() {
+    const times = ['1m', '5m', '15m', '1h', '4h', '1d'];
 
-  Widget _timeframes() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: timeframes.map((time) {
-          final bool active = selectedTime == time;
+        children: times.map((item) {
+          final active = timeframe == item;
           return GestureDetector(
-            onTap: () {
-              setState(() {
-                selectedTime = time;
-              });
-            },
+            onTap: () => setState(() => timeframe = item),
             child: Container(
               padding: const EdgeInsets.symmetric(
-                horizontal: 12,
+                horizontal: 11,
                 vertical: 9,
               ),
               decoration: BoxDecoration(
                 color: active ? gold : panel,
-                borderRadius: BorderRadius.circular(9),
+                borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
-                time,
+                item,
                 style: TextStyle(
                   color: active ? Colors.black : muted,
                   fontWeight: FontWeight.bold,
@@ -309,7 +262,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _chartCard() {
+  Widget chart() {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.all(15),
@@ -326,51 +279,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const Expanded(
                 child: Text(
                   'FİYAT GRAFİĞİ',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1,
-                  ),
+                  style: TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
               Text(
-                selectedTime,
-                style: const TextStyle(
-                  color: gold,
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(width: 5),
-              const Icon(
-                Icons.show_chart,
-                color: gold,
-                size: 18,
+                timeframe,
+                style: const TextStyle(color: gold),
               ),
             ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 15),
           SizedBox(
-            height: 185,
+            height: 180,
             width: double.infinity,
-            child: CustomPaint(
-              painter: ChartPainter(),
-            ),
-          ),
-          const SizedBox(height: 10),
-          const Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _Legend(color: green, label: 'Yükseliş'),
-              SizedBox(width: 20),
-              _Legend(color: red, label: 'Düşüş'),
-              SizedBox(width: 20),
-              _Legend(color: gold, label: 'EMA'),
-            ],
+            child: CustomPaint(painter: ChartPainter()),
           ),
           const SizedBox(height: 12),
           const Text(
-            'Grafik alanı tasarım ön izlemesidir. Canlı mum verisi henüz bağlı değil.',
+            'Grafik tasarım ön izlemesidir. Canlı mum verisi bağlı değildir.',
             textAlign: TextAlign.center,
             style: TextStyle(color: muted, fontSize: 9),
           ),
@@ -379,31 +305,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _directionCard() {
+  Widget direction() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _sectionTitle('PİYASA YÖNÜ', 'TEKNİK GÖSTERGE'),
+          const Text(
+            'PİYASA YÖNÜ',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          ),
           const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
-                child: _directionBox(
-                  'LONG',
-                  'Veri bekleniyor',
-                  green,
-                  Icons.trending_up,
+                child: DirectionCard(
+                  title: 'LONG',
+                  subtitle: 'Veri bekleniyor',
+                  color: green,
+                  icon: Icons.trending_up,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: _directionBox(
-                  'SHORT',
-                  'Veri bekleniyor',
-                  red,
-                  Icons.trending_down,
+                child: DirectionCard(
+                  title: 'SHORT',
+                  subtitle: 'Veri bekleniyor',
+                  color: red,
+                  icon: Icons.trending_down,
                 ),
               ),
             ],
@@ -413,18 +342,132 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _directionBox(
-    String title,
-    String subtitle,
-    Color color,
-    IconData icon,
-  ) {
+  Widget indicators() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'TEKNİK ANALİZ',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          const Indicator(title: 'RSI (14)', detail: 'Göreceli güç endeksi'),
+          const Indicator(title: 'MACD', detail: 'Trend ve momentum'),
+          const Indicator(title: 'EMA 9 / 21', detail: 'Üssel hareketli ortalama'),
+          const Indicator(
+            title: 'Bollinger Bands',
+            detail: 'Volatilite analizi',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget liquidation() {
+    return Container(
+      margin: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'LİKİDASYON AKIŞI',
+            style: TextStyle(
+              color: gold,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Info(
+                  label: 'LONG LİKİDASYON',
+                  value: 'Bekleniyor',
+                  color: green,
+                ),
+              ),
+              Expanded(
+                child: Info(
+                  label: 'SHORT LİKİDASYON',
+                  value: 'Bekleniyor',
+                  color: red,
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 14),
+          Text(
+            'Canlı likidasyon verisi henüz bağlı değil.',
+            style: TextStyle(color: muted, fontSize: 10),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class Info extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+
+  const Info({
+    super.key,
+    required this.label,
+    required this.value,
+    this.color = muted,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(color: muted, fontSize: 8)),
+        const SizedBox(height: 6),
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class DirectionCard extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final Color color;
+  final IconData icon;
+
+  const DirectionCard({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.color,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: panel,
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: color.withOpacity(0.3)),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -435,8 +478,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             title,
             style: TextStyle(
               color: color,
+              fontWeight: FontWeight.bold,
               fontSize: 16,
-              fontWeight: FontWeight.w900,
             ),
           ),
           const SizedBox(height: 5),
@@ -448,255 +491,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
   }
+}
 
-  Widget _indicatorSection() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 23, 16, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _sectionTitle('TEKNİK ANALİZ', 'GÖSTERGELER'),
-          const SizedBox(height: 12),
-          Container(
-            decoration: BoxDecoration(
-              color: panel,
-              borderRadius: BorderRadius.circular(15),
-              border: Border.all(color: Colors.white10),
-            ),
-            child: const Column(
-              children: [
-                _IndicatorRow(
-                  icon: Icons.show_chart,
-                  title: 'RSI (14)',
-                  description: 'Göreceli güç endeksi',
-                ),
-                Divider(height: 1, color: Colors.white10),
-                _IndicatorRow(
-                  icon: Icons.multiline_chart,
-                  title: 'MACD',
-                  description: 'Trend ve momentum',
-                ),
-                Divider(height: 1, color: Colors.white10),
-                _IndicatorRow(
-                  icon: Icons.swap_vert,
-                  title: 'EMA 9 / 21',
-                  description: 'Üssel hareketli ortalama',
-                ),
-                Divider(height: 1, color: Colors.white10),
-                _IndicatorRow(
-                  icon: Icons.waves,
-                  title: 'Bollinger Bands',
-                  description: 'Volatilite analizi',
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+class Indicator extends StatelessWidget {
+  final String title;
+  final String detail;
 
-  Widget _liquidationCard() {
+  const Indicator({
+    super.key,
+    required this.title,
+    required this.detail,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 22, 16, 0),
-      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: panel,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white10),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.waterfall_chart,
-                color: gold,
-                size: 21,
-              ),
-              const SizedBox(width: 9),
-              const Expanded(
-                child: Text(
-                  'LİKİDASYON AKIŞI',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-              const Text(
-                'BINANCE',
-                style: TextStyle(color: muted, fontSize: 9),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          const Row(
-            children: [
-              Expanded(
-                child: _MarketInfo(
-                  label: 'LONG LİKİDASYON',
-                  value: 'Bekleniyor',
-                  color: green,
-                ),
-              ),
-              Expanded(
-                child: _MarketInfo(
-                  label: 'SHORT LİKİDASYON',
-                  value: 'Bekleniyor',
-                  color: red,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 15),
-          const Text(
-            'Canlı likidasyon verisi henüz bağlanmadı.',
-            style: TextStyle(color: muted, fontSize: 10),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _sectionTitle(String title, String subtitle) {
-    return Row(
-      children: [
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-            letterSpacing: 0.7,
-          ),
-        ),
-        const Spacer(),
-        Text(
-          subtitle,
-          style: const TextStyle(
-            color: muted,
-            fontSize: 9,
-            letterSpacing: 0.7,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _footer() {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(16, 22, 16, 25),
-      child: Text(
-        'BTC SİNYAL V3  •  EĞİTİM VE PİYASA ANALİZİ',
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          color: muted,
-          fontSize: 9,
-          letterSpacing: 1,
-        ),
-      ),
-    );
-  }
-
-  Widget _bottomNavigation() {
-    return NavigationBar(
-      backgroundColor: const Color(0xFF111722),
-      indicatorColor: gold.withOpacity(0.16),
-      selectedIndex: selectedTab,
-      onDestinationSelected: (index) {
-        setState(() {
-          selectedTab = index;
-        });
-        if (index != 0) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Bu bölüm sonraki geliştirme aşamasında açılacak.'),
-            ),
-          );
-        }
-      },
-      destinations: const [
-        NavigationDestination(
-          icon: Icon(Icons.dashboard_outlined),
-          selectedIcon: Icon(Icons.dashboard, color: gold),
-          label: 'Panel',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.bolt_outlined),
-          selectedIcon: Icon(Icons.bolt, color: gold),
-          label: 'Sinyaller',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.waterfall_chart),
-          selectedIcon: Icon(Icons.waterfall_chart, color: gold),
-          label: 'Likidasyon',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.settings_outlined),
-          selectedIcon: Icon(Icons.settings, color: gold),
-          label: 'Ayarlar',
-        ),
-      ],
-    );
-  }
-}
-
-class _MarketInfo extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color color;
-
-  const _MarketInfo({
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(color: muted, fontSize: 8),
-        ),
-        const SizedBox(height: 7),
-        Text(
-          value,
-          style: TextStyle(
-            color: color,
-            fontWeight: FontWeight.bold,
-            fontSize: 12,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _IndicatorRow extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String description;
-
-  const _IndicatorRow({
-    required this.icon,
-    required this.title,
-    required this.description,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 14,
-        vertical: 13,
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
-          Icon(icon, color: gold, size: 21),
+          const Icon(Icons.analytics_outlined, color: gold),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -704,24 +522,81 @@ class _IndicatorRow extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
-                const SizedBox(height: 3),
                 Text(
-                  description,
-                  style: const TextStyle(
-                    color: muted,
-                    fontSize: 9,
-                  ),
+                  detail,
+                  style: const TextStyle(color: muted, fontSize: 9),
                 ),
               ],
             ),
           ),
           const Text(
             '--',
-            style: TextStyle(
-              color: gold,
-            
+            style: TextStyle(color: gold, fontWeight: FontWeight.bold),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ChartPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final grid = Paint()
+      ..color = Colors.white.withValues(alpha: 0.07)
+      ..strokeWidth = 1;
+
+    for (int i = 0; i < 5; i++) {
+      final y = size.height * i / 4;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+
+    const values = [
+      0.70, 0.62, 0.68, 0.49, 0.55,
+      0.42, 0.51, 0.36, 0.44, 0.30,
+      0.39, 0.26, 0.33, 0.20, 0.29,
+      0.17, 0.24, 0.13, 0.20, 0.10,
+    ];
+
+    final path = Path();
+    for (int i = 0; i < values.length; i++) {
+      final x = size.width * i / (values.length - 1);
+      final y = size.height * values[i];
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+
+    final line = Paint()
+      ..color = gold
+      ..strokeWidth = 2.5
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawPath(path, line);
+
+    final area = Path.from(path)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+
+    final fill = Paint()
+      ..shader = LinearGradient(
+        colors: [
+          gold.withValues(alpha: 0.20),
+          gold.withValues(alpha: 0.0),
+        ],
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+
+    canvas.drawPath(area, fill);
+  }
+
+  @override
+  bool shouldRepaint(covariant ChartPainter oldDelegate) => false;
+}
