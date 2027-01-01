@@ -734,4 +734,227 @@ class CandlePainter extends CustomPainter {
 
     double range = maxPrice - minPrice;
 
-    if (range
+    if (range == 0) range = 1;
+
+    minPrice -= range * 0.05;
+    maxPrice += range * 0.05;
+    range = maxPrice - minPrice;
+
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.07)
+      ..strokeWidth = 1;
+
+    for (int i = 0; i < 5; i++) {
+      final y = size.height * i / 4;
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(size.width, y),
+        gridPaint,
+      );
+    }
+
+    double yPosition(double value) {
+      final usableHeight = size.height - topPadding - bottomPadding;
+      return topPadding +
+          (maxPrice - value) / range * usableHeight;
+    }
+
+    final candleWidth = size.width / candles.length;
+    final bodyWidth = (candleWidth * 0.65).clamp(2.0, 12.0);
+
+    for (int i = 0; i < candles.length; i++) {
+      final candle = candles[i];
+
+      final rising = candle.close >= candle.open;
+      final candleColor = rising ? green : red;
+
+      final centerX = candleWidth * (i + 0.5);
+
+      final highY = yPosition(candle.high);
+      final lowY = yPosition(candle.low);
+      final openY = yPosition(candle.open);
+      final closeY = yPosition(candle.close);
+
+      final wickPaint = Paint()
+        ..color = candleColor
+        ..strokeWidth = 1.3;
+
+      canvas.drawLine(
+        Offset(centerX, highY),
+        Offset(centerX, lowY),
+        wickPaint,
+      );
+
+      final bodyTop = openY < closeY ? openY : closeY;
+      final bodyBottom = openY > closeY ? openY : closeY;
+
+      final bodyHeight = (bodyBottom - bodyTop).clamp(1.5, 10000.0);
+
+      final bodyPaint = Paint()
+        ..color = candleColor
+        ..style = PaintingStyle.fill;
+
+      final rect = Rect.fromCenter(
+        center: Offset(centerX, (bodyTop + bodyBottom) / 2),
+        width: bodyWidth,
+        height: bodyHeight,
+      );
+
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          rect,
+          const Radius.circular(1),
+        ),
+        bodyPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CandlePainter oldDelegate) {
+    return oldDelegate.candles != candles;
+  }
+}
+
+class Info extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+
+  const Info({
+    super.key,
+    required this.label,
+    required this.value,
+    this.color = muted,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: muted, fontSize: 8),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class DirectionCard extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final Color color;
+  final IconData icon;
+
+  const DirectionCard({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.color,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: color.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 25),
+          const SizedBox(height: 10),
+          Text(
+            title,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            subtitle,
+            style: const TextStyle(
+              color: muted,
+              fontSize: 10,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class Indicator extends StatelessWidget {
+  final String title;
+  final String detail;
+
+  const Indicator({
+    super.key,
+    required this.title,
+    required this.detail,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.analytics_outlined, color: gold),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  detail,
+                  style: const TextStyle(
+                    color: muted,
+                    fontSize: 9,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Text(
+            '--',
+            style: TextStyle(
+              color: gold,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
