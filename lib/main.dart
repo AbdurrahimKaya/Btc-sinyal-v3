@@ -1,288 +1,737 @@
+
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:web_socket_channel/web_socket_channel.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
-final notif = FlutterLocalNotificationsPlugin();
+void main() => runApp(const BtcSignalApp());
+
+const bg = Color(0xFF080B12);
+const panel = Color(0xFF111722);
+const gold = Color(0xFFF0B90B);
+const green = Color(0xFF00C087);
+const red = Color(0xFFF6465D);
+const muted = Color(0xFF8993A4);
+
+class BtcSignalApp extends StatelessWidget {
+  const BtcSignalApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'BTC Sinyal',
+      theme: ThemeData.dark().copyWith(
+        scaffoldBackgroundColor: bg,
+        colorScheme: const ColorScheme.dark(primary: gold),
+      ),
+      home: const Dashboard(),
+    );
+  }
+}
 
 class Candle {
-  double o, h, l, c;
-  int t;
-  Candle(this.t, this.o, this.h, this.l, this.c);
+  final double open;
+  final double high;
+  final double low;
+  final double close;
+
+  const Candle({
+    required this.open,
+    required this.high,
+    required this.low,
+    required this.close,
+  });
+
+  factory Candle.fromJson(List<dynamic> json) {
+    return Candle(
+      open: double.parse(json[1].toString()),
+      high: double.parse(json[2].toString()),
+      low: double.parse(json[3].toString()),
+      close: double.parse(json[4].toString()),
+    );
+  }
 }
 
-class Sig {
-  bool long;
-  double entry, sl, tp1, tp2;
-  int idx;
-  Sig(this.long, this.entry, this.sl, this.tp1, this.tp2, this.idx);
-}
+class Dashboard extends StatefulWidget {
+  const Dashboard({super.key});
 
-class Liq {
-  double price, usd;
-  bool longLiq;
-  Liq(this.price, this.usd, this.longLiq);
-}
-
-void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MaterialApp(debugShowCheckedModeBanner: false, home: Home()));
-}
-
-class Home extends StatefulWidget {
-  const Home({super.key});
   @override
-  State<Home> createState() => _HomeState();
+  State<Dashboard> createState() => _DashboardState();
 }
 
-class _HomeState extends State<Home> {
-  List<Candle> cs = [];
-  List<Sig> sigs = [];
-  List<Liq> liqs = [];
-  Sig? last;
-  WebSocketChannel? kch, lch;
-  String durum = 'Baslatiliyor...';
+class _DashboardState extends State<Dashboard> {
+  String timeframe = '15m';
+
+  final List<String> timeframes = [
+    '1m', '5m', '15m', '1h', '4h', '1d', '1M',
+  ];
+
+  List<Candle> candles = [];
+  bool candlesLoading = false;
+  String candleError = '';
+  Timer? candleTimer;
+  int candleRequestId = 0;
+
+  int tab = 0;
+
+  double? price;
+  double? change;
+  double? high;
+  double? low;
+
+  bool loading = true;
+  bool connected = false;
+  String error = '';
+
+  Timer? refreshTimer;
+  bool requestInProgress = false;
 
   @override
   void initState() {
     super.initState();
-    initNotif();
-    start();
+
+    loadMarketData();
+    loadCandles();
+
+    refreshTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => loadMarketData(),
+    );
+
+    candleTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => loadCandles(),
+    );
   }
 
-  Future<void> initNotif() async {
+  @override
+  void dispose() {
+    refreshTimer?.cancel();
+    candleTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> loadMarketData() async {
+    if (requestInProgress) return;
+
+    requestInProgress = true;
+
     try {
-      await notif.initialize(const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher')));
-      await notif
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.requestNotificationsPermission();
+      final uri = Uri.parse(
+        'https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=BTCUSDT',
+      );
+
+      final response = await http
+          .get(uri)
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode != 200) {
+        throw Exception('Sunucu yanıtı: ${response.statusCode}');
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+
+      if (!mounted) return;
+
+      setState(() {
+        price = double.parse(data['lastPrice'].toString());
+        change = double.parse(data['priceChangePercent'].toString());
+        high = double.parse(data['highPrice'].toString());
+        low = double.parse(data['lowPrice'].toString());
+        connected = true;
+        loading = false;
+        error = '';
+      });
     } catch (e) {
-      durum = 'Bildirim hatasi: $e';
+      if (!mounted) return;
+
+      setState(() {
+        connected = false;
+        loading = false;
+        error = 'Bağlantı bekleniyor';
+      });
+    } finally {
+      requestInProgress = false;
     }
   }
 
-  Future<void> start() async {
+  Future<void> loadCandles() async {
+    final currentRequest = ++candleRequestId;
+    final selectedTimeframe = timeframe;
+
+    if (mounted) {
+      setState(() {
+        candlesLoading = true;
+        candleError = '';
+      });
+    }
+
     try {
-      if (mounted) setState(() => durum = 'Veri cekiliyor...');
-      final r = await http
-          .get(Uri.parse(
-              'https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=5m&limit=200'))
+      final url = Uri.parse(
+        'https://fapi.binance.com/fapi/v1/klines'
+        '?symbol=BTCUSDT&interval=$selectedTimeframe&limit=80',
+      );
+
+      final response = await http
+          .get(url)
           .timeout(const Duration(seconds: 15));
-      if (r.statusCode != 200) {
-        throw 'HTTP ${r.statusCode}';
+
+      if (response.statusCode != 200) {
+        throw Exception('Binance veri hatası: ${response.statusCode}');
       }
-      final List d = jsonDecode(r.body);
-      cs = d
-          .map((e) => Candle(e[0], double.parse(e[1]), double.parse(e[2]),
-              double.parse(e[3]), double.parse(e[4])))
+
+      final List<dynamic> data = jsonDecode(response.body);
+
+      final loadedCandles = data
+          .map((item) => Candle.fromJson(item as List<dynamic>))
           .toList();
-      analyze(false);
-      if (mounted) setState(() => durum = 'Canli');
-      kch?.sink.close();
-      lch?.sink.close();
-      kch = WebSocketChannel.connect(
-          Uri.parse('wss://fstream.binance.com/ws/btcusdt@kline_5m'));
-      kch!.stream.listen((m) {
-        final k = jsonDecode(m)['k'];
-        final c = Candle(k['t'], double.parse(k['o']), double.parse(k['h']),
-            double.parse(k['l']), double.parse(k['c']));
-        if (cs.last.t == c.t) {
-          cs[cs.length - 1] = c;
-        } else {
-          cs.add(c);
-          if (cs.length > 300) cs.removeAt(0);
-        }
-        if (k['x'] == true) analyze(true);
-        if (mounted) setState(() => durum = 'Canli: ${c.c.toStringAsFixed(1)}');
-      }, onDone: reconnect, onError: (_) => reconnect());
-      lch = WebSocketChannel.connect(
-          Uri.parse('wss://fstream.binance.com/ws/btcusdt@forceOrder'));
-      lch!.stream.listen((m) {
-        final o = jsonDecode(m)['o'];
-        final p = double.parse(o['ap'] == '0' ? o['p'] : o['ap']);
-        final q = double.parse(o['q']);
-        liqs.insert(0, Liq(p, p * q, o['S'] == 'SELL'));
-        if (liqs.length > 40) liqs.removeLast();
-        if (mounted) setState(() {});
-      }, onError: (_) {});
+
+      if (!mounted || currentRequest != candleRequestId) return;
+
+      setState(() {
+        candles = loadedCandles;
+        candlesLoading = false;
+        candleError = '';
+      });
     } catch (e) {
-      if (mounted) setState(() => durum = 'Hata: $e');
-      reconnect();
+      if (!mounted || currentRequest != candleRequestId) return;
+
+      setState(() {
+        candlesLoading = false;
+        candleError = 'Mum verileri yüklenemedi';
+      });
     }
   }
 
-  void reconnect() {
-    Future.delayed(const Duration(seconds: 5), () {
-      if (mounted) start();
-    });
-  }
-
-  List<double> ema(List<double> v, int n) {
-    final k = 2 / (n + 1);
-    final o = <double>[v[0]];
-    for (var i = 1; i < v.length; i++) {
-      o.add(v[i] * k + o[i - 1] * (1 - k));
-    }
-    return o;
-  }
-
-  double rsi(List<double> v, int n) {
-    double g = 0, l = 0;
-    for (var i = v.length - n; i < v.length; i++) {
-      final d = v[i] - v[i - 1];
-      if (d > 0) {
-        g += d;
-      } else {
-        l -= d;
-      }
-    }
-    if (l == 0) return 100;
-    return 100 - 100 / (1 + g / l);
-  }
-
-  double atr(int n) {
-    double s = 0;
-    for (var i = cs.length - n; i < cs.length; i++) {
-      final pc = cs[i - 1].c;
-      final tr = [cs[i].h - cs[i].l, (cs[i].h - pc).abs(), (cs[i].l - pc).abs()]
-          .reduce((a, b) => a > b ? a : b);
-      s += tr;
-    }
-    return s / n;
-  }
-
-  void analyze(bool notify) {
-    final cl = cs.map((e) => e.c).toList();
-    final a = ema(cl, 9), b = ema(cl, 21);
-    final n = cl.length - 1;
-    final r = rsi(cl, 14);
-    final x = atr(14);
-    final up = a[n - 1] <= b[n - 1] && a[n] > b[n] && r > 50 && r < 70;
-    final dn = a[n - 1] >= b[n - 1] && a[n] < b[n] && r < 50 && r > 30;
-    if (!up && !dn) return;
-    final e = cl[n];
-    final s = up
-        ? Sig(true, e, e - 1.5 * x, e + 2.25 * x, e + 4.5 * x, n)
-        : Sig(false, e, e + 1.5 * x, e - 2.25 * x, e - 4.5 * x, n);
-    last = s;
-    sigs.add(s);
-    if (notify) {
-      final t = s.long ? 'LONG sinyali' : 'SHORT sinyali';
-      final body =
-          'Giris ${s.entry.toStringAsFixed(0)}  SL ${s.sl.toStringAsFixed(0)}\nTP1 ${s.tp1.toStringAsFixed(0)}  Hedef ${s.tp2.toStringAsFixed(0)}';
-      notif.show(
-          DateTime.now().millisecondsSinceEpoch ~/ 1000,
-          t,
-          body,
-          const NotificationDetails(
-              android: AndroidNotificationDetails('sinyal', 'Sinyaller',
-                  importance: Importance.max,
-                  priority: Priority.high,
-                  styleInformation: BigTextStyleInformation(''))));
-    }
+  String money(double? value) {
+    if (value == null) return '--';
+    return value.toStringAsFixed(2);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(title: Text('BTCUSDT 5dk'), backgroundColor: Colors.grey[900]),
-      body: cs.isEmpty
-          ? Center(
-              child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(durum,
-                      style: const TextStyle(color: Colors.white, fontSize: 16))))
-          : Column(children: [
-              Container(
-                  color: Colors.grey[900],
-                  padding: const EdgeInsets.all(4),
-                  width: double.infinity,
-                  child: Text(durum, style: const TextStyle(color: Colors.white70))),
+      body: SafeArea(
+        child: RefreshIndicator(
+          color: gold,
+          backgroundColor: panel,
+          onRefresh: () async {
+            await Future.wait([
+              loadMarketData(),
+              loadCandles(),
+            ]);
+          },
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 20),
+            children: [
+              header(),
+              market(),
+              timeButtons(),
+              chart(),
+              direction(),
+              indicators(),
+              liquidation(),
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Text(
+                  'BTC SİNYAL • EĞİTİM VE PİYASA ANALİZİ',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: muted, fontSize: 9),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        backgroundColor: panel,
+        indicatorColor: gold.withValues(alpha: 0.15),
+        selectedIndex: tab,
+        onDestinationSelected: (value) {
+          setState(() => tab = value);
+
+          if (value != 0) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Bu bölüm sonraki aşamada hazırlanacak.',
+                ),
+              ),
+            );
+          }
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.dashboard_outlined),
+            label: 'Panel',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.bolt_outlined),
+            label: 'Sinyaller',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.waterfall_chart),
+            label: 'Likidasyon',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            label: 'Ayarlar',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget header() {
+    return Padding(
+      padding: const EdgeInsets.all(18),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: gold.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(
+              Icons.currency_bitcoin,
+              color: gold,
+              size: 30,
+            ),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'BTC SİNYAL',
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+                Text(
+                  'PRO ANALİZ PLATFORMU',
+                  style: TextStyle(color: muted, fontSize: 9),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            connected ? '● CANLI' : '● BAĞLANIYOR',
+            style: TextStyle(
+              color: connected ? green : gold,
+              fontWeight: FontWeight.bold,
+              fontSize: 10,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget market() {
+    final changeColor = (change ?? 0) >= 0 ? green : red;
+
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF1A2637), panel],
+        ),
+        borderRadius: BorderRadius.circular(19),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.currency_bitcoin, color: gold, size: 28),
+              SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'BTC / USDT',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    'BINANCE FUTURES',
+                    style: TextStyle(color: muted, fontSize: 9),
+                  ),
+                ],
+              ),
+              Spacer(),
+              Text(
+                'USDⓈ-M',
+                style: TextStyle(color: muted, fontSize: 9),
+              ),
+            ],
+          ),
+          const SizedBox(height: 25),
+          const Text(
+            'ANLIK BTC FİYATI',
+            style: TextStyle(color: muted, fontSize: 10),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
               Expanded(
-                  child: CustomPaint(
-                      size: Size.infinite, painter: Chart(cs, sigs, liqs, last))),
-              if (last != null)
-                Container(
-                    color: Colors.grey[900],
-                    padding: const EdgeInsets.all(8),
-                    width: double.infinity,
+                child: Text(
+                  loading && price == null
+                      ? 'Yükleniyor...'
+                      : '${money(price)} USDT',
+                  style: const TextStyle(
+                    fontSize: 27,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              if (change != null)
+                Text(
+                  '${change! >= 0 ? '+' : ''}${change!.toStringAsFixed(2)}%',
+                  style: TextStyle(
+                    color: changeColor,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            connected
+                ? 'Binance Futures verisi alınıyor'
+                : error.isNotEmpty
+                    ? error
+                    : 'Binance bağlantısı kuruluyor',
+            style: TextStyle(
+              color: connected ? green : gold,
+              fontSize: 10,
+            ),
+          ),
+          const SizedBox(height: 20),
+          const Divider(color: Colors.white12),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Info(
+                  label: '24S DEĞİŞİM',
+                  value: change == null
+                      ? '--'
+                      : '${change!.toStringAsFixed(2)}%',
+                  color: changeColor,
+                ),
+              ),
+              Expanded(
+                child: Info(
+                  label: '24S YÜKSEK',
+                  value: money(high),
+                  color: green,
+                ),
+              ),
+              Expanded(
+                child: Info(
+                  label: '24S DÜŞÜK',
+                  value: money(low),
+                  color: red,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 15),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: loadMarketData,
+              icon: const Icon(Icons.refresh, size: 16, color: gold),
+              label: const Text(
+                'YENİLE',
+                style: TextStyle(color: gold, fontSize: 10),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget timeButtons() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: timeframes.map((item) {
+            final active = timeframe == item;
+
+            return Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: GestureDetector(
+                onTap: () {
+                  if (timeframe == item) return;
+
+                  setState(() {
+                    timeframe = item;
+                    candles = [];
+                  });
+
+                  loadCandles();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: active ? gold : panel,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    item,
+                    style: TextStyle(
+                      color: active ? Colors.black : muted,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
+
+  Widget chart() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'FİYAT GRAFİĞİ',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              Text(
+                timeframe,
+                style: const TextStyle(
+                  color: gold,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 15),
+          SizedBox(
+            height: 210,
+            width: double.infinity,
+            child: candles.isNotEmpty
+                ? CustomPaint(
+                    painter: CandlePainter(candles: candles),
+                  )
+                : Center(
                     child: Text(
-                        '${last!.long ? 'LONG' : 'SHORT'}  Giris ${last!.entry.toStringAsFixed(0)}  SL ${last!.sl.toStringAsFixed(0)}  TP1 ${last!.tp1.toStringAsFixed(0)}  Hedef ${last!.tp2.toStringAsFixed(0)}',
-                        style: TextStyle(
-                            color: last!.long ? Colors.green : Colors.red))),
-            ]),
+                      candlesLoading
+                          ? 'Mum verileri yükleniyor...'
+                          : candleError.isNotEmpty
+                              ? candleError
+                              : 'Grafik verisi bekleniyor',
+                      style: const TextStyle(
+                        color: muted,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.circle, color: green, size: 8),
+              const SizedBox(width: 5),
+              const Text(
+                'Yükseliş',
+                style: TextStyle(color: muted, fontSize: 9),
+              ),
+              const SizedBox(width: 18),
+              const Icon(Icons.circle, color: red, size: 8),
+              const SizedBox(width: 5),
+              const Text(
+                'Düşüş',
+                style: TextStyle(color: muted, fontSize: 9),
+              ),
+              const Spacer(),
+              Text(
+                '${candles.length} mum',
+                style: const TextStyle(color: muted, fontSize: 9),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget direction() {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'PİYASA YÖNÜ',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: DirectionCard(
+                  title: 'LONG',
+                  subtitle: 'Analiz bekleniyor',
+                  color: green,
+                  icon: Icons.trending_up,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: DirectionCard(
+                  title: 'SHORT',
+                  subtitle: 'Analiz bekleniyor',
+                  color: red,
+                  icon: Icons.trending_down,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget indicators() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'TEKNİK ANALİZ',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          const Indicator(
+            title: 'RSI (14)',
+            detail: 'Göreceli güç endeksi',
+          ),
+          const Indicator(
+            title: 'MACD',
+            detail: 'Trend ve momentum',
+          ),
+          const Indicator(
+            title: 'EMA 9 / 21',
+            detail: 'Üssel hareketli ortalama',
+          ),
+          const Indicator(
+            title: 'Bollinger Bands',
+            detail: 'Volatilite analizi',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget liquidation() {
+    return Container(
+      margin: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'LİKİDASYON AKIŞI',
+            style: TextStyle(
+              color: gold,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Info(
+                  label: 'LONG LİKİDASYON',
+                  value: 'Bekleniyor',
+                  color: green,
+                ),
+              ),
+              Expanded(
+                child: Info(
+                  label: 'SHORT LİKİDASYON',
+                  value: 'Bekleniyor',
+                  color: red,
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 14),
+          Text(
+            'Canlı likidasyon verisi henüz bağlı değil.',
+            style: TextStyle(color: muted, fontSize: 10),
+          ),
+        ],
+      ),
     );
   }
 }
 
-class Chart extends CustomPainter {
-  final List<Candle> cs;
-  final List<Sig> sigs;
-  final List<Liq> liqs;
-  final Sig? last;
-  Chart(this.cs, this.sigs, this.liqs, this.last);
+class CandlePainter extends CustomPainter {
+  final List<Candle> candles;
+
+  CandlePainter({required this.candles});
 
   @override
-  void paint(Canvas cv, Size sz) {
-    final v = cs.length > 80 ? cs.sublist(cs.length - 80) : cs;
-    final off = cs.length - v.length;
-    double hi = v.map((e) => e.h).reduce((a, b) => a > b ? a : b);
-    double lo = v.map((e) => e.l).reduce((a, b) => a < b ? a : b);
-    if (last != null) {
-      for (final p in [last!.sl, last!.tp1, last!.tp2]) {
-        if (p > hi) hi = p;
-        if (p < lo) lo = p;
-      }
+  void paint(Canvas canvas, Size size) {
+    if (candles.isEmpty || size.width <= 0 || size.height <= 0) {
+      return;
     }
-    final pad = (hi - lo) * 0.05;
-    hi += pad;
-    lo -= pad;
-    double y(double p) => sz.height * (hi - p) / (hi - lo);
-    final w = sz.width / v.length;
-    for (var i = 0; i < v.length; i++) {
-      final c = v[i];
-      final col = c.c >= c.o ? Colors.green : Colors.red;
-      final p = Paint()..color = col..strokeWidth = 1;
-      final x = i * w + w / 2;
-      cv.drawLine(Offset(x, y(c.h)), Offset(x, y(c.l)), p);
-      cv.drawRect(Rect.fromLTRB(i * w + 1, y(c.o > c.c ? c.o : c.c), (i + 1) * w - 1, y(c.o > c.c ? c.c : c.o) + 1), p);
-    }
-    for (final l in liqs) {
-      if (l.price < lo || l.price > hi) continue;
-      final p = Paint()
-        ..color = (l.longLiq ? Colors.orange : Colors.cyan).withOpacity(0.6)
-        ..strokeWidth = (l.usd / 50000).clamp(1.0, 6.0);
-      cv.drawLine(Offset(0, y(l.price)), Offset(sz.width, y(l.price)), p);
-    }
-    for (final s in sigs) {
-      final i = s.idx - off;
-      if (i < 0 || i >= v.length) continue;
-      final tp = TextPainter(
-          text: TextSpan(
-              text: s.long ? 'L' : 'S',
-              style: TextStyle(color: s.long ? Colors.greenAccent : Colors.redAccent, fontSize: 16, fontWeight: FontWeight.bold)),
-          textDirection: TextDirection.ltr)
-        ..layout();
-      tp.paint(cv, Offset(i * w, y(s.entry) + (s.long ? 8 : -24)));
-    }
-    if (last != null) {
-      void line(double p, Color c, String t) {
-        cv.drawLine(Offset(0, y(p)), Offset(sz.width, y(p)), Paint()..color = c..strokeWidth = 1.5);
-        final tp = TextPainter(text: TextSpan(text: '$t ${p.toStringAsFixed(0)}', style: TextStyle(color: c, fontSize: 11)), textDirection: TextDirection.ltr)..layout();
-        tp.paint(cv, Offset(4, y(p) - 14));
-      }
-      line(last!.entry, Colors.white, 'Giris');
-      line(last!.sl, Colors.redAccent, 'SL');
-      line(last!.tp1, Colors.lightGreen, 'TP1');
-      line(last!.tp2, Colors.green, 'Hedef');
-    }
-  }
 
-  @override
-  bool shouldRepaint(covariant CustomPainter old) => true;
-}
+    const topPadding = 8.0;
+    const bottomPadding = 8.0;
+
+    final values = candles.expand(
+      (candle) => [candle.high, candle.low],
+    );
+
+    double minPrice = values.reduce((a, b) => a < b ? a : b);
+    double maxPrice = values.reduce((a, b) => a > b ? a : b);
+
+    double range = maxPrice - minPrice;
+
+    if (range
