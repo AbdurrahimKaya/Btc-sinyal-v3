@@ -572,7 +572,11 @@ class _DashboardState extends State<Dashboard> {
             width: double.infinity,
             child: candles.isNotEmpty
                 ? CustomPaint(
-                    painter: CandlePainter(candles: candles),
+                    painter: CandlePainter(
+  candles: candles,
+  ema9: ema9,
+  ema21: ema21,
+),
                   )
                 : Center(
                     child: Text(
@@ -740,8 +744,14 @@ class _DashboardState extends State<Dashboard> {
 
 class CandlePainter extends CustomPainter {
   final List<Candle> candles;
+  final List<double> ema9;
+  final List<double> ema21;
 
-  CandlePainter({required this.candles});
+  CandlePainter({
+  required this.candles,
+  required this.ema9,
+  required this.ema21,
+});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -788,7 +798,51 @@ class CandlePainter extends CustomPainter {
 
     final candleWidth = size.width / candles.length;
     final bodyWidth = (candleWidth * 0.65).clamp(2.0, 12.0);
+    // EMA 9 çizgisi
+final ema9Paint = Paint()
+  ..color = Colors.cyanAccent
+  ..strokeWidth = 2
+  ..style = PaintingStyle.stroke;
 
+final ema9Path = Path();
+
+for (int i = 0; i < ema9.length && i < candles.length; i++) {
+  final x = candleWidth * (i + 0.5);
+  final y = yPosition(ema9[i]);
+
+  if (i == 0) {
+    ema9Path.moveTo(x, y);
+  } else {
+    ema9Path.lineTo(x, y);
+  }
+}
+
+if (ema9.length > 1) {
+  canvas.drawPath(ema9Path, ema9Paint);
+}
+
+// EMA 21 çizgisi
+final ema21Paint = Paint()
+  ..color = Colors.orangeAccent
+  ..strokeWidth = 2
+  ..style = PaintingStyle.stroke;
+
+final ema21Path = Path();
+
+for (int i = 0; i < ema21.length && i < candles.length; i++) {
+  final x = candleWidth * (i + 0.5);
+  final y = yPosition(ema21[i]);
+
+  if (i == 0) {
+    ema21Path.moveTo(x, y);
+  } else {
+    ema21Path.lineTo(x, y);
+  }
+}
+
+if (ema21.length > 1) {
+  canvas.drawPath(ema21Path, ema21Paint);
+}
     for (int i = 0; i < candles.length; i++) {
       final candle = candles[i];
 
