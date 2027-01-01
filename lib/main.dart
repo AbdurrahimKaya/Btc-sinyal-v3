@@ -673,10 +673,13 @@ class _DashboardState extends State<Dashboard> {
             title: 'MACD',
             detail: 'Trend ve momentum',
           ),
-          const Indicator(
-            title: 'EMA 9 / 21',
-            detail: 'Üssel hareketli ortalama',
-          ),
+          Indicator(
+  title: 'EMA 9 / 21',
+  detail: 'Üssel hareketli ortalama',
+  value: ema9.isNotEmpty && ema21.isNotEmpty
+      ? '9: ${ema9.last.toStringAsFixed(1)} | 21: ${ema21.last.toStringAsFixed(1)}'
+      : '--',
+),
           const Indicator(
             title: 'Bollinger Bands',
             detail: 'Volatilite analizi',
@@ -930,11 +933,13 @@ class DirectionCard extends StatelessWidget {
 class Indicator extends StatelessWidget {
   final String title;
   final String detail;
+  final String value;
 
   const Indicator({
     super.key,
     required this.title,
     required this.detail,
+    this.value = '--',
   });
 
   @override
@@ -970,11 +975,12 @@ class Indicator extends StatelessWidget {
               ],
             ),
           ),
-          const Text(
-            '--',
-            style: TextStyle(
+          Text(
+            value,
+            style: const TextStyle(
               color: gold,
               fontWeight: FontWeight.bold,
+              fontSize: 11,
             ),
           ),
         ],
