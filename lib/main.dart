@@ -53,7 +53,25 @@ class Candle {
     );
   }
 }
+List<double> calculateEMA(List<Candle> candles, int period) {
+  if (candles.isEmpty) return [];
 
+  final multiplier = 2 / (period + 1);
+  final emaValues = <double>[];
+
+  double previousEMA = candles.first.close;
+  emaValues.add(previousEMA);
+
+  for (int i = 1; i < candles.length; i++) {
+    final currentEMA =
+        (candles[i].close - previousEMA) * multiplier + previousEMA;
+
+    emaValues.add(currentEMA);
+    previousEMA = currentEMA;
+  }
+
+  return emaValues;
+}
 class Dashboard extends StatefulWidget {
   const Dashboard({super.key});
 
@@ -70,6 +88,8 @@ class _DashboardState extends State<Dashboard> {
 
   List<Candle> candles = [];
   bool candlesLoading = false;
+  List<double> ema9 = [];
+  List<double> ema21 = [];
   String candleError = '';
   Timer? candleTimer;
   int candleRequestId = 0;
@@ -191,10 +211,14 @@ class _DashboardState extends State<Dashboard> {
       if (!mounted || currentRequest != candleRequestId) return;
 
       setState(() {
-        candles = loadedCandles;
-        candlesLoading = false;
-        candleError = '';
-      });
+  candles = loadedCandles;
+
+  ema9 = calculateEMA(candles, 9);
+  ema21 = calculateEMA(candles, 21);
+
+  candlesLoading = false;
+  candleError = '';
+});
     } catch (e) {
       if (!mounted || currentRequest != candleRequestId) return;
 
