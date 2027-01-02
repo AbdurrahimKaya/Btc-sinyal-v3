@@ -1403,7 +1403,7 @@ void _handleLiquidationDisconnect() {
     );
   }
   Widget liquidationHeatmapPanel() {
-    const leverages = [5, 10, 20, 25, 50];
+    const leverages = [5, 10, 20, 25, 50,100];
     final currentPrice = price;
 
     return Container(
