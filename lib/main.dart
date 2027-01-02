@@ -1674,88 +1674,345 @@ Widget header() {
               final upPrice = currentPrice * (1 + movement);
               final percent = (movement * 100).toStringAsFixed(2);
 
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: Text(
-                        '${leverage}x',
-                        style: const TextStyle(
-                          color: gold,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      flex: 3,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            money(downPrice),
-                            style: const TextStyle(
-                              color: red,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text(
-                            '-$percent%',
-                            style: const TextStyle(
-                              color: muted,
-                              fontSize: 9,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      flex: 3,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            money(upPrice),
-                            style: const TextStyle(
-                              color: green,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text(
-                            '+$percent%',
-                            style: const TextStyle(
-                              color: muted,
-                              fontSize: 9,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }),
-          ],
-          const Divider(color: Colors.white12, height: 24),
+
+Widget liquidationHeatmapPanel() {
+  final currentPrice = price ?? 0.0;
+
+  if (liquidationEvents.isEmpty) {
+    return Container(
+      margin: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
           const Text(
-            'UYARI: Bu seviyeler gerçek likidasyon fiyatları değildir. '
-            'Basitleştirilmiş fiyat hareketi senaryolarıdır. '
-            'Gerçek tasfiye seviyesi; giriş fiyatı, teminat, '
-            'bakım marjı ve pozisyon koşullarına göre değişir.',
-            style: TextStyle(
-              color: muted,
-              fontSize: 9,
-              height: 1.5,
-            ),
+            'LİKİDASYON DAĞILIMI',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 16),
+          const Icon(Icons.bar_chart, color: Colors.white38, size: 36),
+          const SizedBox(height: 10),
+          Text(
+            'Henüz canlı tasfiye olayı alınmadı.',
+            style: TextStyle(color: muted),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Veriler geldikçe fiyat seviyelerine göre dağılım burada gösterilecek.',
+            style: TextStyle(color: muted, fontSize: 12),
           ),
         ],
       ),
     );
   }
+
+  final events = List<LiquidationEvent>.from(liquidationEvents)
+    ..sort((a, b) => a.price.compareTo(b.price));
+
+  final minEventPrice = events.first.price;
+  final maxEventPrice = events.last.price;
+
+  final range = maxEventPrice - minEventPrice;
+  final binSize = range == 0 ? 1.0 : range / 8;
+
+  final bins = List.generate(9, (index) {
+    final lower = minEventPrice + binSize * index;
+    final upper = index == 8
+        ? double.infinity
+        : minEventPrice + binSize * (index + 1);
+
+    final matching = events.where((event) {
+      return event.price >= lower && event.price < upper;
+    }).toList();
+
+    final longTotal = matching
+        .where((event) => event.isLongLiquidation)
+        .fold<double>(0, (sum, event) => sum + event.total);
+
+    final shortTotal = matching
+        .where((event) => !event.isLongLiquidation)
+        .fold<double>(0, (sum, event) => sum + event.total);
+
+    return {
+      'price': lower,
+      'long': longTotal,
+      'short': shortTotal,
+      'count': matching.length,
+    };
+  }).where((bin) => (bin['count'] as int) > 0).toList();
+
+  final maxTotal = bins.fold<double>(0, (maximum, bin) {
+    final total = (bin['long'] as double) + (bin['short'] as double);
+    return total > maximum ? total : maximum;
+  });
+
+  String formatPrice(double value) {
+    return value.toStringAsFixed(0);
+  }
+
+  String formatAmount(double value) {
+    if (value >= 1000000) {
+      return '\$${(value / 1000000).toStringAsFixed(2)}M';
+    }
+    if (value >= 1000) {
+      return '\$${(value / 1000).toStringAsFixed(1)}K';
+    }
+    return '\$${value.toStringAsFixed(0)}';
+  }
+
+  return Container(
+    margin: const EdgeInsets.all(16),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: panel,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: Colors.white12),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.waterfall_chart, color: Colors.orange),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'LİKİDASYON DAĞILIMI',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: 4,
+              ),
+              decoration: BoxDecoration(
+                color: Colors.green.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: const Text(
+                'CANLI AKIŞ',
+                style: TextStyle(
+                  color: Colors.green,
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Binance akışından alınan son tasfiye olaylarının fiyat dağılımı',
+          style: TextStyle(color: muted, fontSize: 12),
+        ),
+        const SizedBox(height: 18),
+
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Gözlenen fiyat aralığı',
+              style: TextStyle(color: muted, fontSize: 12),
+            ),
+            Text(
+              '\$${formatPrice(minEventPrice)} - \$${formatPrice(maxEventPrice)}',
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        if (currentPrice > 0)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: gold.withOpacity(0.10),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: gold.withOpacity(0.3)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.currency_bitcoin, color: gold),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'GÜNCEL BTC FİYATI',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                Text(
+                  '\$${formatPrice(currentPrice)}',
+                  style: TextStyle(
+                    color: gold,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+        const SizedBox(height: 18),
+
+        Row(
+          children: [
+            Container(
+              width: 9,
+              height: 9,
+              decoration: const BoxDecoration(
+                color: Colors.redAccent,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 5),
+            const Text('Long tasfiyesi', style: TextStyle(fontSize: 11)),
+            const SizedBox(width: 14),
+            Container(
+              width: 9,
+              height: 9,
+              decoration: const BoxDecoration(
+                color: Colors.greenAccent,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 5),
+            const Text('Short tasfiyesi', style: TextStyle(fontSize: 11)),
+          ],
+        ),
+
+        const SizedBox(height: 14),
+
+        ...bins.reversed.map((bin) {
+          final longValue = bin['long'] as double;
+          final shortValue = bin['short'] as double;
+          final total = longValue + shortValue;
+          final count = bin['count'] as int;
+          final widthFactor = maxTotal > 0 ? total / maxTotal : 0.0;
+
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 15),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '\$${formatPrice(bin['price'] as double)}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '$count olay',
+                      style: TextStyle(color: muted, fontSize: 11),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      formatAmount(total),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 7),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: Container(
+                    height: 13,
+                    width: double.infinity,
+                    color: Colors.white10,
+                    child: FractionallySizedBox(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: widthFactor.clamp(0.0, 1.0),
+                      child: Row(
+                        children: [
+                          if (total > 0)
+                            Expanded(
+                              flex: longValue > 0
+                                  ? (longValue * 1000 / total).round().clamp(1, 1000)
+                                  : 0,
+                              child: Container(color: Colors.redAccent),
+                            ),
+                          if (total > 0)
+                            Expanded(
+                              flex: shortValue > 0
+                                  ? (shortValue * 1000 / total).round().clamp(1, 1000)
+                                  : 0,
+                              child: Container(color: Colors.greenAccent),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Long: ${formatAmount(longValue)}',
+                      style: const TextStyle(
+                        color: Colors.redAccent,
+                        fontSize: 10,
+                      ),
+                    ),
+                    Text(
+                      'Short: ${formatAmount(shortValue)}',
+                      style: const TextStyle(
+                        color: Colors.greenAccent,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }),
+
+        const Divider(color: Colors.white12),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Icon(Icons.info_outline, color: muted, size: 16),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                'Bu grafik yalnızca alınan son tasfiye bildirimlerini gösterir. '
+                'Tüm piyasa likidasyonlarını veya gelecekteki tasfiye seviyelerini göstermez.',
+                style: TextStyle(
+                  color: muted,
+                  fontSize: 10,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+}
+
   Widget liquidationPanel() {
   final longEvents = liquidationEvents
       .where((event) => event.isLongLiquidation)
