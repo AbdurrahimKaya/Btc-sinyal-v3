@@ -13,6 +13,8 @@ const green = Color(0xFF00C087);
 const red = Color(0xFFF6465D);
 const muted = Color(0xFF8993A4);
 
+const baseUrl = 'https://fapi.binance.com';
+
 class BtcSignalApp extends StatelessWidget {
   const BtcSignalApp({super.key});
 
@@ -52,25 +54,60 @@ class Candle {
     );
   }
 }
+
+class OrderLevel {
+  final double price;
+  final double quantity;
+
+  const OrderLevel({
+    required this.price,
+    required this.quantity,
+  });
+
+  factory OrderLevel.fromJson(List<dynamic> json) {
+    return OrderLevel(
+      price: double.parse(json[0].toString()),
+      quantity: double.parse(json[1].toString()),
+    );
+  }
+
+  double get total => price * quantity;
+}
+
+class FuturesData {
+  final double openInterest;
+  final double markPrice;
+  final double indexPrice;
+  final double fundingRate;
+  final int nextFundingTime;
+
+  const FuturesData({
+    required this.openInterest,
+    required this.markPrice,
+    required this.indexPrice,
+    required this.fundingRate,
+    required this.nextFundingTime,
+  });
+}
+
 List<double> calculateEMA(List<Candle> candles, int period) {
   if (candles.isEmpty) return [];
 
   final multiplier = 2 / (period + 1);
-  final emaValues = <double>[];
+  final result = <double>[];
 
-  double previousEMA = candles.first.close;
-  emaValues.add(previousEMA);
+  double previous = candles.first.close;
+  result.add(previous);
 
   for (int i = 1; i < candles.length; i++) {
-    final currentEMA =
-        (candles[i].close - previousEMA) * multiplier + previousEMA;
-
-    emaValues.add(currentEMA);
-    previousEMA = currentEMA;
+    previous =
+        (candles[i].close - previous) * multiplier + previous;
+    result.add(previous);
   }
 
-  return emaValues;
+  return result;
 }
+
 double calculateRSI(List<Candle> candles, int period) {
   if (candles.length <= period) return 0;
 
@@ -88,14 +125,17 @@ double calculateRSI(List<Candle> candles, int period) {
     }
   }
 
-  double averageGain = gains / period;
-  double averageLoss = losses / period;
+  final averageGain = gains / period;
+  final averageLoss = losses / period;
 
-  if (averageLoss == 0) return 100;
+  if (averageLoss == 0) {
+    return averageGain == 0 ? 50 : 100;
+  }
 
   final rs = averageGain / averageLoss;
   return 100 - (100 / (1 + rs));
 }
+
 class MacdData {
   final double macd;
   final double signal;
@@ -118,7 +158,8 @@ List<double> calculateSeriesEMA(List<double> values, int period) {
   result.add(previous);
 
   for (int i = 1; i < values.length; i++) {
-    previous = (values[i] - previous) * multiplier + previous;
+    previous =
+        (values[i] - previous) * multiplier + previous;
     result.add(previous);
   }
 
@@ -135,7 +176,6 @@ MacdData calculateMACD(List<Candle> candles) {
   }
 
   final closes = candles.map((c) => c.close).toList();
-
   final ema12 = calculateSeriesEMA(closes, 12);
   final ema26 = calculateSeriesEMA(closes, 26);
 
@@ -156,6 +196,7 @@ MacdData calculateMACD(List<Candle> candles) {
     histogram: macd - signal,
   );
 }
+
 class Dashboard extends StatefulWidget {
   const Dashboard({super.key});
 
@@ -171,32 +212,49 @@ class _DashboardState extends State<Dashboard> {
   ];
 
   List<Candle> candles = [];
-  bool candlesLoading = false;
   List<double> ema9 = [];
   List<double> ema21 = [];
-  double rsi = 0;
-  MacdData macdData = const MacdData(
-  macd: 0,
-  signal: 0,
-  histogram: 0,
-);
-  String candleError = '';
-  Timer? candleTimer;
-  int candleRequestId = 0;
 
-  int tab = 0;
+  double rsi = 0;
+
+  MacdData macdData = const MacdData(
+    macd: 0,
+    signal: 0,
+    histogram: 0,
+  );
 
   double? price;
   double? change;
   double? high;
   double? low;
 
+  FuturesData? futuresData;
+
+  List<OrderLevel> bids = [];
+  List<OrderLevel> asks = [];
+
   bool loading = true;
   bool connected = false;
+  bool candlesLoading = false;
+  bool futuresLoading = false;
+  bool orderBookLoading = false;
+
   String error = '';
+  String candleError = '';
+  String futuresError = '';
+  String orderBookError = '';
 
   Timer? refreshTimer;
-  bool requestInProgress = false;
+  Timer? candleTimer;
+  Timer? futuresTimer;
+  Timer? orderBookTimer;
+
+  bool marketRequestInProgress = false;
+  bool futuresRequestInProgress = false;
+  bool orderBookRequestInProgress = false;
+
+  int candleRequestId = 0;
+  int selectedTab = 0;
 
   @override
   void initState() {
@@ -204,6 +262,8 @@ class _DashboardState extends State<Dashboard> {
 
     loadMarketData();
     loadCandles();
+    loadFuturesData();
+    loadOrderBook();
 
     refreshTimer = Timer.periodic(
       const Duration(seconds: 5),
@@ -214,42 +274,60 @@ class _DashboardState extends State<Dashboard> {
       const Duration(seconds: 15),
       (_) => loadCandles(),
     );
+
+    futuresTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => loadFuturesData(),
+    );
+
+    orderBookTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => loadOrderBook(),
+    );
   }
 
   @override
   void dispose() {
     refreshTimer?.cancel();
     candleTimer?.cancel();
+    futuresTimer?.cancel();
+    orderBookTimer?.cancel();
     super.dispose();
   }
 
-  Future<void> loadMarketData() async {
-    if (requestInProgress) return;
+  Future<Map<String, dynamic>> getJson(String path) async {
+    final uri = Uri.parse('$baseUrl$path');
 
-    requestInProgress = true;
+    final response = await http
+        .get(uri)
+        .timeout(const Duration(seconds: 12));
+
+    if (response.statusCode != 200) {
+      throw Exception('Sunucu yanıtı: ${response.statusCode}');
+    }
+
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  Future<void> loadMarketData() async {
+    if (marketRequestInProgress) return;
+
+    marketRequestInProgress = true;
 
     try {
-      final uri = Uri.parse(
-        'https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=BTCUSDT',
+      final data = await getJson(
+        '/fapi/v1/ticker/24hr?symbol=BTCUSDT',
       );
-
-      final response = await http
-          .get(uri)
-          .timeout(const Duration(seconds: 10));
-
-      if (response.statusCode != 200) {
-        throw Exception('Sunucu yanıtı: ${response.statusCode}');
-      }
-
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
 
       if (!mounted) return;
 
       setState(() {
         price = double.parse(data['lastPrice'].toString());
-        change = double.parse(data['priceChangePercent'].toString());
+        change =
+            double.parse(data['priceChangePercent'].toString());
         high = double.parse(data['highPrice'].toString());
         low = double.parse(data['lowPrice'].toString());
+
         connected = true;
         loading = false;
         error = '';
@@ -260,15 +338,15 @@ class _DashboardState extends State<Dashboard> {
       setState(() {
         connected = false;
         loading = false;
-        error = 'Bağlantı bekleniyor';
+        error = 'Piyasa verisi alınamadı';
       });
     } finally {
-      requestInProgress = false;
+      marketRequestInProgress = false;
     }
   }
 
   Future<void> loadCandles() async {
-    final currentRequest = ++candleRequestId;
+    final requestId = ++candleRequestId;
     final selectedTimeframe = timeframe;
 
     if (mounted) {
@@ -279,40 +357,39 @@ class _DashboardState extends State<Dashboard> {
     }
 
     try {
-      final url = Uri.parse(
-        'https://fapi.binance.com/fapi/v1/klines'
-        '?symbol=BTCUSDT&interval=$selectedTimeframe&limit=80',
+      final uri = Uri.parse(
+        '$baseUrl/fapi/v1/klines'
+        '?symbol=BTCUSDT&interval=$selectedTimeframe&limit=100',
       );
 
       final response = await http
-          .get(url)
+          .get(uri)
           .timeout(const Duration(seconds: 15));
 
       if (response.statusCode != 200) {
-        throw Exception('Binance veri hatası: ${response.statusCode}');
+        throw Exception('Mum verisi alınamadı');
       }
 
-      final List<dynamic> data = jsonDecode(response.body);
+      final data = jsonDecode(response.body) as List<dynamic>;
 
       final loadedCandles = data
           .map((item) => Candle.fromJson(item as List<dynamic>))
           .toList();
 
-      if (!mounted || currentRequest != candleRequestId) return;
+      if (!mounted || requestId != candleRequestId) return;
 
       setState(() {
-  candles = loadedCandles;
+        candles = loadedCandles;
+        ema9 = calculateEMA(candles, 9);
+        ema21 = calculateEMA(candles, 21);
+        rsi = calculateRSI(candles, 14);
+        macdData = calculateMACD(candles);
 
-  ema9 = calculateEMA(candles, 9);
-  ema21 = calculateEMA(candles, 21);
-  rsi = calculateRSI(candles, 14);
-  macdData = calculateMACD(candles);
-
-  candlesLoading = false;
-  candleError = '';
-});
+        candlesLoading = false;
+        candleError = '';
+      });
     } catch (e) {
-      if (!mounted || currentRequest != candleRequestId) return;
+      if (!mounted || requestId != candleRequestId) return;
 
       setState(() {
         candlesLoading = false;
@@ -321,9 +398,133 @@ class _DashboardState extends State<Dashboard> {
     }
   }
 
+  Future<void> loadFuturesData() async {
+    if (futuresRequestInProgress) return;
+
+    futuresRequestInProgress = true;
+
+    if (mounted) {
+      setState(() => futuresLoading = true);
+    }
+
+    try {
+      final results = await Future.wait([
+        getJson('/fapi/v1/openInterest?symbol=BTCUSDT'),
+        getJson('/fapi/v1/premiumIndex?symbol=BTCUSDT'),
+      ]);
+
+      final interest = results[0];
+      final premium = results[1];
+
+      final loaded = FuturesData(
+        openInterest:
+            double.parse(interest['openInterest'].toString()),
+        markPrice:
+            double.parse(premium['markPrice'].toString()),
+        indexPrice:
+            double.parse(premium['indexPrice'].toString()),
+        fundingRate:
+            double.parse(premium['lastFundingRate'].toString()),
+        nextFundingTime:
+            int.parse(premium['nextFundingTime'].toString()),
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        futuresData = loaded;
+        futuresLoading = false;
+        futuresError = '';
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        futuresLoading = false;
+        futuresError = 'Vadeli piyasa verileri alınamadı';
+      });
+    } finally {
+      futuresRequestInProgress = false;
+    }
+  }
+
+  Future<void> loadOrderBook() async {
+    if (orderBookRequestInProgress) return;
+
+    orderBookRequestInProgress = true;
+
+    if (mounted) {
+      setState(() => orderBookLoading = true);
+    }
+
+    try {
+      final data = await getJson(
+        '/fapi/v1/depth?symbol=BTCUSDT&limit=20',
+      );
+
+      final loadedBids = (data['bids'] as List<dynamic>)
+          .map((item) => OrderLevel.fromJson(item as List<dynamic>))
+          .toList();
+
+      final loadedAsks = (data['asks'] as List<dynamic>)
+          .map((item) => OrderLevel.fromJson(item as List<dynamic>))
+          .toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        bids = loadedBids;
+        asks = loadedAsks;
+        orderBookLoading = false;
+        orderBookError = '';
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        orderBookLoading = false;
+        orderBookError = 'Emir defteri alınamadı';
+      });
+    } finally {
+      orderBookRequestInProgress = false;
+    }
+  }
+
   String money(double? value) {
     if (value == null) return '--';
+
     return value.toStringAsFixed(2);
+  }
+
+  String compact(double value) {
+    if (value >= 1000000000) {
+      return '${(value / 1000000000).toStringAsFixed(2)} B';
+    }
+
+    if (value >= 1000000) {
+      return '${(value / 1000000).toStringAsFixed(2)} M';
+    }
+
+    if (value >= 1000) {
+      return '${(value / 1000).toStringAsFixed(2)} K';
+    }
+
+    return value.toStringAsFixed(2);
+  }
+
+  String fundingCountdown() {
+    final data = futuresData;
+    if (data == null) return '--';
+
+    final remaining = data.nextFundingTime -
+        DateTime.now().millisecondsSinceEpoch;
+
+    if (remaining <= 0) return 'Yaklaşıyor';
+
+    final hours = remaining ~/ 3600000;
+    final minutes = (remaining % 3600000) ~/ 60000;
+
+    return '${hours}s ${minutes}dk';
   }
 
   @override
@@ -337,6 +538,8 @@ class _DashboardState extends State<Dashboard> {
             await Future.wait([
               loadMarketData(),
               loadCandles(),
+              loadFuturesData(),
+              loadOrderBook(),
             ]);
           },
           child: ListView(
@@ -349,7 +552,9 @@ class _DashboardState extends State<Dashboard> {
               chart(),
               direction(),
               indicators(),
-              liquidation(),
+              futuresPanel(),
+              orderBookPanel(),
+              liquidationInfo(),
               const Padding(
                 padding: EdgeInsets.all(20),
                 child: Text(
@@ -365,15 +570,15 @@ class _DashboardState extends State<Dashboard> {
       bottomNavigationBar: NavigationBar(
         backgroundColor: panel,
         indicatorColor: gold.withValues(alpha: 0.15),
-        selectedIndex: tab,
+        selectedIndex: selectedTab,
         onDestinationSelected: (value) {
-          setState(() => tab = value);
+          setState(() => selectedTab = value);
 
           if (value != 0) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                 content: Text(
-                  'Bu bölüm sonraki aşamada hazırlanacak.',
+                  'Bu bölüm sonraki geliştirme aşamasında hazırlanacak.',
                 ),
               ),
             );
@@ -564,7 +769,6 @@ class _DashboardState extends State<Dashboard> {
               ),
             ],
           ),
-          const SizedBox(height: 15),
           Align(
             alignment: Alignment.centerRight,
             child: TextButton.icon(
@@ -665,10 +869,10 @@ class _DashboardState extends State<Dashboard> {
             child: candles.isNotEmpty
                 ? CustomPaint(
                     painter: CandlePainter(
-  candles: candles,
-  ema9: ema9,
-  ema21: ema21,
-),
+                      candles: candles,
+                      ema9: ema9,
+                      ema21: ema21,
+                    ),
                   )
                 : Center(
                     child: Text(
@@ -685,28 +889,33 @@ class _DashboardState extends State<Dashboard> {
                   ),
           ),
           const SizedBox(height: 12),
-          Row(
+          const Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.circle, color: green, size: 8),
-              const SizedBox(width: 5),
-              const Text(
+              Icon(Icons.circle, color: green, size: 8),
+              SizedBox(width: 5),
+              Text(
                 'Yükseliş',
                 style: TextStyle(color: muted, fontSize: 9),
               ),
-              const SizedBox(width: 18),
-              const Icon(Icons.circle, color: red, size: 8),
-              const SizedBox(width: 5),
-              const Text(
+              SizedBox(width: 18),
+              Icon(Icons.circle, color: red, size: 8),
+              SizedBox(width: 5),
+              Text(
                 'Düşüş',
                 style: TextStyle(color: muted, fontSize: 9),
               ),
-              const Spacer(),
+              Spacer(),
               Text(
-                '${candles.length} mum',
-                style: const TextStyle(color: muted, fontSize: 9),
+                'EMA 9 / 21',
+                style: TextStyle(color: muted, fontSize: 9),
               ),
             ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            '${candles.length} mum',
+            style: const TextStyle(color: muted, fontSize: 9),
           ),
         ],
       ),
@@ -720,7 +929,7 @@ class _DashboardState extends State<Dashboard> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'PİYASA YÖNÜ',
+            'PİYASA GÖSTERGELERİ',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
           ),
           const SizedBox(height: 12),
@@ -761,36 +970,308 @@ class _DashboardState extends State<Dashboard> {
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
           ),
           const SizedBox(height: 12),
-          
           Indicator(
-  title: 'RSI (14)',
-  detail: 'Göreceli güç endeksi',
-  value: rsi.toStringAsFixed(2),
-),
+            title: 'RSI (14)',
+            detail: 'Göreceli güç endeksi',
+            value: rsi.toStringAsFixed(2),
+          ),
           Indicator(
-  title: 'MACD',
-  detail: 'Trend ve momentum',
-  value: 'MACD: ${macdData.macd.toStringAsFixed(2)} | '
-      'Sinyal: ${macdData.signal.toStringAsFixed(2)} | '
-      'Hist: ${macdData.histogram.toStringAsFixed(2)}',
-),
+            title: 'MACD',
+            detail: 'Trend ve momentum',
+            value: 'MACD: ${macdData.macd.toStringAsFixed(2)} | '
+                'Sinyal: ${macdData.signal.toStringAsFixed(2)} | '
+                'Hist: ${macdData.histogram.toStringAsFixed(2)}',
+          ),
           Indicator(
-  title: 'EMA 9 / 21',
-  detail: 'Üssel hareketli ortalama',
-  value: ema9.isNotEmpty && ema21.isNotEmpty
-      ? '9: ${ema9.last.toStringAsFixed(1)} | 21: ${ema21.last.toStringAsFixed(1)}'
-      : '--',
-),
+            title: 'EMA 9 / 21',
+            detail: 'Üssel hareketli ortalama',
+            value: ema9.isNotEmpty && ema21.isNotEmpty
+                ? '9: ${ema9.last.toStringAsFixed(1)} | '
+                    '21: ${ema21.last.toStringAsFixed(1)}'
+                : '--',
+          ),
           const Indicator(
             title: 'Bollinger Bands',
-            detail: 'Volatilite analizi',
+            detail: 'Bir sonraki aşamada eklenecek',
           ),
         ],
       ),
     );
   }
 
-  Widget liquidation() {
+  Widget futuresPanel() {
+    final data = futuresData;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'VADELİ PİYASA VERİLERİ',
+                  style: TextStyle(
+                    color: gold,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              if (futuresLoading)
+                const SizedBox(
+                  width: 15,
+                  height: 15,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: gold,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: Info(
+                  label: 'OPEN INTEREST',
+                  value: data == null
+                      ? '--'
+                      : compact(data.openInterest),
+                  color: gold,
+                ),
+              ),
+              Expanded(
+                child: Info(
+                  label: 'FUNDING RATE',
+                  value: data == null
+                      ? '--'
+                      : '${(data.fundingRate * 100).toStringAsFixed(4)}%',
+                  color: data == null
+                      ? muted
+                      : data.fundingRate >= 0
+                          ? green
+                          : red,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Info(
+                  label: 'MARK PRICE',
+                  value: data == null
+                      ? '--'
+                      : money(data.markPrice),
+                  color: green,
+                ),
+              ),
+              Expanded(
+                child: Info(
+                  label: 'INDEX PRICE',
+                  value: data == null
+                      ? '--'
+                      : money(data.indexPrice),
+                  color: gold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Info(
+            label: 'SONRAKİ FONLAMA',
+            value: fundingCountdown(),
+            color: muted,
+          ),
+          if (futuresError.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              futuresError,
+              style: const TextStyle(color: red, fontSize: 10),
+            ),
+          ],
+          const SizedBox(height: 10),
+          const Text(
+            'Open Interest, sözleşme adedi cinsindendir; tek başına long veya short yönünü göstermez.',
+            style: TextStyle(color: muted, fontSize: 9),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget orderBookPanel() {
+    final bidTotal =
+        bids.fold<double>(0, (sum, item) => sum + item.total);
+    final askTotal =
+        asks.fold<double>(0, (sum, item) => sum + item.total);
+
+    final total = bidTotal + askTotal;
+
+    final bidPercent = total == 0 ? 0.5 : bidTotal / total;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'EMİR DEFTERİ',
+                  style: TextStyle(
+                    color: gold,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              if (orderBookLoading)
+                const SizedBox(
+                  width: 15,
+                  height: 15,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: gold,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'İlk 20 alış ve satış fiyat seviyesi',
+            style: TextStyle(color: muted, fontSize: 9),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: Info(
+                  label: 'ALIŞ EMİRLERİ',
+                  value: '${compact(bidTotal)} USDT',
+                  color: green,
+                ),
+              ),
+              Expanded(
+                child: Info(
+                  label: 'SATIŞ EMİRLERİ',
+                  value: '${compact(askTotal)} USDT',
+                  color: red,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: SizedBox(
+              height: 9,
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: (bidPercent * 1000).round().clamp(1, 999),
+                    child: Container(color: green),
+                  ),
+                  Expanded(
+                    flex: ((1 - bidPercent) * 1000)
+                        .round()
+                        .clamp(1, 999),
+                    child: Container(color: red),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'ALIŞ FİYATI',
+                  style: TextStyle(color: green, fontSize: 10),
+                ),
+              ),
+              Text(
+                'MİKTAR (BTC)',
+                style: TextStyle(color: muted, fontSize: 10),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (bids.isEmpty)
+            const Text(
+              'Alış verisi bekleniyor',
+              style: TextStyle(color: muted, fontSize: 10),
+            )
+          else
+            ...bids.take(8).map(
+              (item) => OrderRow(
+                price: item.price,
+                quantity: item.quantity,
+                color: green,
+              ),
+            ),
+          const Divider(color: Colors.white12, height: 24),
+          const Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'SATIŞ FİYATI',
+                  style: TextStyle(color: red, fontSize: 10),
+                ),
+              ),
+              Text(
+                'MİKTAR (BTC)',
+                style: TextStyle(color: muted, fontSize: 10),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (asks.isEmpty)
+            const Text(
+              'Satış verisi bekleniyor',
+              style: TextStyle(color: muted, fontSize: 10),
+            )
+          else
+            ...asks.take(8).map(
+              (item) => OrderRow(
+                price: item.price,
+                quantity: item.quantity,
+                color: red,
+              ),
+            ),
+          if (orderBookError.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              orderBookError,
+              style: const TextStyle(color: red, fontSize: 10),
+            ),
+          ],
+          const SizedBox(height: 10),
+          const Text(
+            'Emir defteri anlık bekleyen limit emirlerini gösterir. Emirler değişebilir veya iptal edilebilir; bu veri gerçekleşmiş likidasyon anlamına gelmez.',
+            style: TextStyle(color: muted, fontSize: 9),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget liquidationInfo() {
     return Container(
       margin: const EdgeInsets.all(16),
       padding: const EdgeInsets.all(16),
@@ -803,35 +1284,21 @@ class _DashboardState extends State<Dashboard> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'LİKİDASYON AKIŞI',
+            'LİKİDASYON ANALİZİ',
             style: TextStyle(
               color: gold,
               fontWeight: FontWeight.bold,
             ),
           ),
-          SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: Info(
-                  label: 'LONG LİKİDASYON',
-                  value: 'Bekleniyor',
-                  color: green,
-                ),
-              ),
-              Expanded(
-                child: Info(
-                  label: 'SHORT LİKİDASYON',
-                  value: 'Bekleniyor',
-                  color: red,
-                ),
-              ),
-            ],
-          ),
           SizedBox(height: 14),
           Text(
-            'Canlı likidasyon verisi henüz bağlı değil.',
+            'Gerçekleşen likidasyon akışı ve tahmini likidasyon haritası sonraki aşamada eklenecek.',
             style: TextStyle(color: muted, fontSize: 10),
+          ),
+          SizedBox(height: 10),
+          Text(
+            'Emir defteri verileri likidasyon fiyatlarını doğrudan göstermez.',
+            style: TextStyle(color: muted, fontSize: 9),
           ),
         ],
       ),
@@ -845,10 +1312,10 @@ class CandlePainter extends CustomPainter {
   final List<double> ema21;
 
   CandlePainter({
-  required this.candles,
-  required this.ema9,
-  required this.ema21,
-});
+    required this.candles,
+    required this.ema9,
+    required this.ema21,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -856,8 +1323,7 @@ class CandlePainter extends CustomPainter {
       return;
     }
 
-    const topPadding = 8.0;
-    const bottomPadding = 8.0;
+    const padding = 8.0;
 
     final values = candles.expand(
       (candle) => [candle.high, candle.low],
@@ -867,12 +1333,17 @@ class CandlePainter extends CustomPainter {
     double maxPrice = values.reduce((a, b) => a > b ? a : b);
 
     double range = maxPrice - minPrice;
-
     if (range == 0) range = 1;
 
     minPrice -= range * 0.05;
     maxPrice += range * 0.05;
     range = maxPrice - minPrice;
+
+    double yPosition(double value) {
+      final usableHeight = size.height - padding * 2;
+      return padding +
+          (maxPrice - value) / range * usableHeight;
+    }
 
     final gridPaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.07)
@@ -887,64 +1358,38 @@ class CandlePainter extends CustomPainter {
       );
     }
 
-    double yPosition(double value) {
-      final usableHeight = size.height - topPadding - bottomPadding;
-      return topPadding +
-          (maxPrice - value) / range * usableHeight;
-    }
-
     final candleWidth = size.width / candles.length;
     final bodyWidth = (candleWidth * 0.65).clamp(2.0, 12.0);
-    // EMA 9 çizgisi
-final ema9Paint = Paint()
-  ..color = Colors.cyanAccent
-  ..strokeWidth = 2
-  ..style = PaintingStyle.stroke;
 
-final ema9Path = Path();
+    void drawEma(List<double> values, Color color) {
+      if (values.length < 2) return;
 
-for (int i = 0; i < ema9.length && i < candles.length; i++) {
-  final x = candleWidth * (i + 0.5);
-  final y = yPosition(ema9[i]);
+      final paint = Paint()
+        ..color = color
+        ..strokeWidth = 2
+        ..style = PaintingStyle.stroke;
 
-  if (i == 0) {
-    ema9Path.moveTo(x, y);
-  } else {
-    ema9Path.lineTo(x, y);
-  }
-}
+      final path = Path();
 
-if (ema9.length > 1) {
-  canvas.drawPath(ema9Path, ema9Paint);
-}
+      for (int i = 0; i < values.length && i < candles.length; i++) {
+        final x = candleWidth * (i + 0.5);
+        final y = yPosition(values[i]);
 
-// EMA 21 çizgisi
-final ema21Paint = Paint()
-  ..color = Colors.orangeAccent
-  ..strokeWidth = 2
-  ..style = PaintingStyle.stroke;
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
 
-final ema21Path = Path();
+      canvas.drawPath(path, paint);
+    }
 
-for (int i = 0; i < ema21.length && i < candles.length; i++) {
-  final x = candleWidth * (i + 0.5);
-  final y = yPosition(ema21[i]);
-
-  if (i == 0) {
-    ema21Path.moveTo(x, y);
-  } else {
-    ema21Path.lineTo(x, y);
-  }
-}
-
-if (ema21.length > 1) {
-  canvas.drawPath(ema21Path, ema21Paint);
-}
     for (int i = 0; i < candles.length; i++) {
       final candle = candles[i];
 
       final rising = candle.close >= candle.open;
-      final candleColor = rising ? green : red;
+      final color = rising ? green : red;
 
       final centerX = candleWidth * (i + 0.5);
 
@@ -954,7 +1399,7 @@ if (ema21.length > 1) {
       final closeY = yPosition(candle.close);
 
       final wickPaint = Paint()
-        ..color = candleColor
+        ..color = color
         ..strokeWidth = 1.3;
 
       canvas.drawLine(
@@ -965,12 +1410,8 @@ if (ema21.length > 1) {
 
       final bodyTop = openY < closeY ? openY : closeY;
       final bodyBottom = openY > closeY ? openY : closeY;
-
-      final bodyHeight = (bodyBottom - bodyTop).clamp(1.5, 10000.0);
-
-      final bodyPaint = Paint()
-        ..color = candleColor
-        ..style = PaintingStyle.fill;
+      final bodyHeight =
+          (bodyBottom - bodyTop).clamp(1.5, 10000.0);
 
       final rect = Rect.fromCenter(
         center: Offset(centerX, (bodyTop + bodyBottom) / 2),
@@ -983,14 +1424,60 @@ if (ema21.length > 1) {
           rect,
           const Radius.circular(1),
         ),
-        bodyPaint,
+        Paint()..color = color,
       );
     }
+
+    drawEma(ema9, Colors.cyanAccent);
+    drawEma(ema21, Colors.orangeAccent);
   }
 
   @override
   bool shouldRepaint(covariant CandlePainter oldDelegate) {
-    return oldDelegate.candles != candles;
+    return oldDelegate.candles != candles ||
+        oldDelegate.ema9 != ema9 ||
+        oldDelegate.ema21 != ema21;
+  }
+}
+
+class OrderRow extends StatelessWidget {
+  final double price;
+  final double quantity;
+  final Color color;
+
+  const OrderRow({
+    super.key,
+    required this.price,
+    required this.quantity,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              price.toStringAsFixed(2),
+              style: TextStyle(
+                color: color,
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          Text(
+            quantity.toStringAsFixed(4),
+            style: const TextStyle(
+              color: muted,
+              fontSize: 10,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -1126,12 +1613,15 @@ class Indicator extends StatelessWidget {
               ],
             ),
           ),
-          Text(
-            value,
-            style: const TextStyle(
-              color: gold,
-              fontWeight: FontWeight.bold,
-              fontSize: 11,
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: const TextStyle(
+                color: gold,
+                fontWeight: FontWeight.bold,
+                fontSize: 11,
+              ),
             ),
           ),
         ],
