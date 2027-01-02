@@ -686,6 +686,7 @@ void _handleLiquidationDisconnect() {
               futuresPanel(),
               orderBookPanel(),
               liquidationPanel(),
+              liquidationHeatmapPanel(),
               const Padding(
                 padding: EdgeInsets.all(20),
                 child: Text(
@@ -1401,7 +1402,169 @@ void _handleLiquidationDisconnect() {
       ),
     );
   }
+  Widget liquidationHeatmapPanel() {
+    const leverages = [5, 10, 20, 25, 50];
+    final currentPrice = price;
 
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.local_fire_department, color: gold),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'TAHMİNİ LİKİDASYON ISI HARİTASI',
+                  style: TextStyle(
+                    color: gold,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Kaldıraç senaryolarına göre varsayımsal fiyat hareketleri.',
+            style: TextStyle(color: muted, fontSize: 9),
+          ),
+          const SizedBox(height: 16),
+          if (currentPrice == null || currentPrice <= 0)
+            const Text(
+              'BTC fiyatı bekleniyor...',
+              style: TextStyle(color: muted, fontSize: 11),
+            )
+          else ...[
+            Info(
+              label: 'REFERANS BTC FİYATI',
+              value: '${money(currentPrice)} USDT',
+              color: gold,
+            ),
+            const SizedBox(height: 16),
+            const Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    'KALDIRAÇ',
+                    style: TextStyle(color: muted, fontSize: 9),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    'AŞAĞI SENARYO',
+                    style: TextStyle(color: red, fontSize: 9),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    'YUKARI SENARYO',
+                    style: TextStyle(color: green, fontSize: 9),
+                  ),
+                ),
+              ],
+            ),
+            const Divider(color: Colors.white12, height: 20),
+            ...leverages.map((leverage) {
+              final movement = 1 / leverage;
+              final downPrice = currentPrice * (1 - movement);
+              final upPrice = currentPrice * (1 + movement);
+              final percent = (movement * 100).toStringAsFixed(2);
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        '${leverage}x',
+                        style: const TextStyle(
+                          color: gold,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 3,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            money(downPrice),
+                            style: const TextStyle(
+                              color: red,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            '-$percent%',
+                            style: const TextStyle(
+                              color: muted,
+                              fontSize: 9,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      flex: 3,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            money(upPrice),
+                            style: const TextStyle(
+                              color: green,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            '+$percent%',
+                            style: const TextStyle(
+                              color: muted,
+                              fontSize: 9,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+          const Divider(color: Colors.white12, height: 24),
+          const Text(
+            'UYARI: Bu seviyeler gerçek likidasyon fiyatları değildir. '
+            'Basitleştirilmiş fiyat hareketi senaryolarıdır. '
+            'Gerçek tasfiye seviyesi; giriş fiyatı, teminat, '
+            'bakım marjı ve pozisyon koşullarına göre değişir.',
+            style: TextStyle(
+              color: muted,
+              fontSize: 9,
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
   Widget liquidationPanel() {
   final longEvents = liquidationEvents
       .where((event) => event.isLongLiquidation)
