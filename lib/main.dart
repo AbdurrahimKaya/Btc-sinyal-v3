@@ -956,7 +956,28 @@ void _handleLiquidationDisconnect() {
       ),
     );
   }
-
+Widget header() {
+  return Padding(
+    padding: const EdgeInsets.all(16),
+    child: Row(
+      children: [
+        const Icon(
+          Icons.currency_bitcoin,
+          color: Colors.orange,
+          size: 32,
+        ),
+        const SizedBox(width: 10),
+        const Text(
+          'BTC SİNYAL',
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
+    ),
+  );
+}
 
   Widget market() {
     final changeColor = (change ?? 0) >= 0 ? green : red;
