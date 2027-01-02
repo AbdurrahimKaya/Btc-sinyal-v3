@@ -762,10 +762,7 @@ class _DashboardState extends State<Dashboard> {
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
           ),
           const SizedBox(height: 12),
-          const Indicator(
-            title: 'RSI (14)',
-            detail: 'Göreceli güç endeksi',
-          ),
+          
           Indicator(
   title: 'RSI (14)',
   detail: 'Göreceli güç endeksi',
