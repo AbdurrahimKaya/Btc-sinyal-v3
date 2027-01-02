@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -89,7 +90,50 @@ class FuturesData {
     required this.nextFundingTime,
   });
 }
+class LiquidationEvent {
+  final String side;
+  final double price;
+  final double quantity;
+  final double total;
+  final DateTime time;
 
+  const LiquidationEvent({
+    required this.side,
+    required this.price,
+    required this.quantity,
+    required this.total,
+    required this.time,
+  });
+
+  bool get isLongLiquidation => side == 'SELL';
+
+  factory LiquidationEvent.fromJson(Map<String, dynamic> json) {
+    final order = json['o'] as Map<String, dynamic>;
+
+    final quantity = double.parse(order['q'].toString());
+    final averagePrice = double.tryParse(
+          order['ap']?.toString() ?? '',
+        ) ??
+        0;
+
+    final orderPrice = double.tryParse(
+          order['p']?.toString() ?? '',
+        ) ??
+        0;
+
+    final price = averagePrice > 0 ? averagePrice : orderPrice;
+
+    return LiquidationEvent(
+      side: order['S'].toString(),
+      price: price,
+      quantity: quantity,
+      total: price * quantity,
+      time: DateTime.fromMillisecondsSinceEpoch(
+        int.parse(json['E'].toString()),
+      ),
+    );
+  }
+}
 List<double> calculateEMA(List<Candle> candles, int period) {
   if (candles.isEmpty) return [];
 
@@ -205,6 +249,14 @@ class Dashboard extends StatefulWidget {
 }
 
 class _DashboardState extends State<Dashboard> {
+  WebSocket? liquidationSocket;
+StreamSubscription<dynamic>? liquidationSubscription;
+Timer? liquidationReconnectTimer;
+
+List<LiquidationEvent> liquidationEvents = [];
+
+bool liquidationConnected = false;
+bool liquidationConnecting = false;
   String timeframe = '15m';
 
   final List<String> timeframes = [
@@ -259,11 +311,87 @@ class _DashboardState extends State<Dashboard> {
   @override
   void initState() {
     super.initState();
-
+    connectLiquidationStream();
     loadMarketData();
     loadCandles();
     loadFuturesData();
     loadOrderBook();
+    Future<void> connectLiquidationStream() async {
+  if (liquidationConnecting || liquidationConnected) return;
+
+  liquidationConnecting = true;
+
+  try {
+    final socket = await WebSocket.connect(
+      'wss://fstream.binance.com/ws/btcusdt@forceOrder',
+    ).timeout(const Duration(seconds: 15));
+
+    if (!mounted) {
+      await socket.close();
+      return;
+    }
+
+    liquidationSocket = socket;
+    liquidationConnecting = false;
+
+    setState(() {
+      liquidationConnected = true;
+    });
+
+    liquidationSubscription = socket.listen(
+      (message) {
+        try {
+          final data = jsonDecode(message.toString())
+              as Map<String, dynamic>;
+
+          if (data['e'] != 'forceOrder') return;
+
+          final event = LiquidationEvent.fromJson(data);
+
+          if (!mounted) return;
+
+          setState(() {
+            liquidationEvents.insert(0, event);
+
+            if (liquidationEvents.length > 30) {
+              liquidationEvents.removeLast();
+            }
+          });
+        } catch (_) {
+          // Hatalı veya beklenmeyen mesajı atla.
+        }
+      },
+      onDone: () {
+        _handleLiquidationDisconnect();
+      },
+      onError: (_) {
+        _handleLiquidationDisconnect();
+      },
+      cancelOnError: true,
+    );
+  } catch (_) {
+    liquidationConnecting = false;
+    _handleLiquidationDisconnect();
+  }
+}
+
+void _handleLiquidationDisconnect() {
+  liquidationConnected = false;
+  liquidationConnecting = false;
+
+  if (mounted) {
+    setState(() {});
+  }
+
+  liquidationReconnectTimer?.cancel();
+
+  if (!mounted) return;
+
+  liquidationReconnectTimer = Timer(
+    const Duration(seconds: 5),
+    connectLiquidationStream,
+  );
+}
 
     refreshTimer = Timer.periodic(
       const Duration(seconds: 5),
@@ -288,6 +416,9 @@ class _DashboardState extends State<Dashboard> {
 
   @override
   void dispose() {
+    liquidationReconnectTimer?.cancel();
+    liquidationSubscription?.cancel();
+    liquidationSocket?.close();
     refreshTimer?.cancel();
     candleTimer?.cancel();
     futuresTimer?.cancel();
@@ -554,7 +685,7 @@ class _DashboardState extends State<Dashboard> {
               indicators(),
               futuresPanel(),
               orderBookPanel(),
-              liquidationInfo(),
+              liquidationPanel(),
               const Padding(
                 padding: EdgeInsets.all(20),
                 child: Text(
@@ -1271,39 +1402,162 @@ class _DashboardState extends State<Dashboard> {
     );
   }
 
-  Widget liquidationInfo() {
-    return Container(
-      margin: const EdgeInsets.all(16),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white10),
-      ),
-      child: const Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'LİKİDASYON ANALİZİ',
-            style: TextStyle(
-              color: gold,
-              fontWeight: FontWeight.bold,
+  Widget liquidationPanel() {
+  final longEvents = liquidationEvents
+      .where((event) => event.isLongLiquidation)
+      .toList();
+
+  final shortEvents = liquidationEvents
+      .where((event) => !event.isLongLiquidation)
+      .toList();
+
+  final longTotal = longEvents.fold<double>(
+    0,
+    (sum, event) => sum + event.total,
+  );
+
+  final shortTotal = shortEvents.fold<double>(
+    0,
+    (sum, event) => sum + event.total,
+  );
+
+  return Container(
+    margin: const EdgeInsets.all(16),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: panel,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: Colors.white10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'CANLI LİKİDASYON AKIŞI',
+                style: TextStyle(
+                  color: gold,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
-          ),
-          SizedBox(height: 14),
-          Text(
-            'Gerçekleşen likidasyon akışı ve tahmini likidasyon haritası sonraki aşamada eklenecek.',
-            style: TextStyle(color: muted, fontSize: 10),
-          ),
-          SizedBox(height: 10),
-          Text(
-            'Emir defteri verileri likidasyon fiyatlarını doğrudan göstermez.',
-            style: TextStyle(color: muted, fontSize: 9),
-          ),
-        ],
-      ),
-    );
-  }
+            Icon(
+              Icons.circle,
+              size: 9,
+              color: liquidationConnected ? green : red,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              liquidationConnected ? 'CANLI' : 'BAĞLANIYOR',
+              style: TextStyle(
+                color: liquidationConnected ? green : red,
+                fontSize: 9,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Expanded(
+              child: Info(
+                label: 'LONG TASFİYE',
+                value: '${compact(longTotal)} USDT',
+                color: green,
+              ),
+            ),
+            Expanded(
+              child: Info(
+                label: 'SHORT TASFİYE',
+                value: '${compact(shortTotal)} USDT',
+                color: red,
+              ),
+            ),
+          ],
+        ),
+        const Divider(color: Colors.white12, height: 25),
+        if (liquidationEvents.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(15),
+            child: Center(
+              child: Text(
+                'Henüz yayınlanan likidasyon olayı yok.',
+                style: TextStyle(color: muted, fontSize: 10),
+              ),
+            ),
+          )
+        else
+          ...liquidationEvents.take(15).map((event) {
+            final isLong = event.isLongLiquidation;
+            final color = isLong ? green : red;
+
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Text(
+                      isLong ? 'LONG' : 'SHORT',
+                      style: TextStyle(
+                        color: color,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 9,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${event.price.toStringAsFixed(2)} USDT',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          '${event.quantity.toStringAsFixed(4)} BTC',
+                          style: const TextStyle(
+                            color: muted,
+                            fontSize: 9,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    '${compact(event.total)} USDT',
+                    style: TextStyle(
+                      color: color,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        const SizedBox(height: 10),
+        const Text(
+          'Binance tarafından yayınlanan BTCUSDT tasfiye emirleridir. '
+          'Tüm piyasanın eksiksiz likidasyon kaydı değildir.',
+          style: TextStyle(color: muted, fontSize: 9),
+        ),
+      ],
+    ),
+  );
 }
 
 class CandlePainter extends CustomPainter {
