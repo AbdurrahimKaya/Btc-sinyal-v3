@@ -97,6 +97,66 @@ double calculateRSI(List<Candle> candles, int period) {
   final rs = averageGain / averageLoss;
   return 100 - (100 / (1 + rs));
 }
+class MacdData {
+  final double macd;
+  final double signal;
+  final double histogram;
+
+  const MacdData({
+    required this.macd,
+    required this.signal,
+    required this.histogram,
+  });
+}
+
+List<double> calculateSeriesEMA(List<double> values, int period) {
+  if (values.isEmpty) return [];
+
+  final multiplier = 2 / (period + 1);
+  final result = <double>[];
+
+  double previous = values.first;
+  result.add(previous);
+
+  for (int i = 1; i < values.length; i++) {
+    previous = (values[i] - previous) * multiplier + previous;
+    result.add(previous);
+  }
+
+  return result;
+}
+
+MacdData calculateMACD(List<Candle> candles) {
+  if (candles.length < 35) {
+    return const MacdData(
+      macd: 0,
+      signal: 0,
+      histogram: 0,
+    );
+  }
+
+  final closes = candles.map((c) => c.close).toList();
+
+  final ema12 = calculateSeriesEMA(closes, 12);
+  final ema26 = calculateSeriesEMA(closes, 26);
+
+  final macdValues = <double>[];
+
+  for (int i = 0; i < closes.length; i++) {
+    macdValues.add(ema12[i] - ema26[i]);
+  }
+
+  final signalValues = calculateSeriesEMA(macdValues, 9);
+
+  final macd = macdValues.last;
+  final signal = signalValues.last;
+
+  return MacdData(
+    macd: macd,
+    signal: signal,
+    histogram: macd - signal,
+  );
+}
 class Dashboard extends StatefulWidget {
   const Dashboard({super.key});
 
@@ -116,6 +176,11 @@ class _DashboardState extends State<Dashboard> {
   List<double> ema9 = [];
   List<double> ema21 = [];
   double rsi = 0;
+  MacdData macdData = const MacdData(
+  macd: 0,
+  signal: 0,
+  histogram: 0,
+);
   String candleError = '';
   Timer? candleTimer;
   int candleRequestId = 0;
@@ -242,6 +307,7 @@ class _DashboardState extends State<Dashboard> {
   ema9 = calculateEMA(candles, 9);
   ema21 = calculateEMA(candles, 21);
   rsi = calculateRSI(candles, 14);
+  macdData = calculateMACD(candles);
 
   candlesLoading = false;
   candleError = '';
@@ -704,6 +770,13 @@ class _DashboardState extends State<Dashboard> {
   title: 'RSI (14)',
   detail: 'Göreceli güç endeksi',
   value: rsi.toStringAsFixed(2),
+),
+          Indicator(
+  title: 'MACD',
+  detail: 'Trend ve momentum',
+  value: 'MACD: ${macdData.macd.toStringAsFixed(2)} | '
+      'Sinyal: ${macdData.signal.toStringAsFixed(2)} | '
+      'Hist: ${macdData.histogram.toStringAsFixed(2)}',
 ),
           Indicator(
   title: 'EMA 9 / 21',
