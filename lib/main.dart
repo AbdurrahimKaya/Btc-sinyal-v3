@@ -1877,141 +1877,328 @@ Widget liquidationHeatmapPanel() {
               decoration: const BoxDecoration(
                 color: Colors.redAccent,
                 shape: BoxShape.circle,
+
+  Widget liquidationHeatmapPanel() {
+    final currentPrice = price ?? 0.0;
+
+    final events = liquidationEvents
+        .where((event) => event.price > 0)
+        .toList()
+      ..sort((a, b) => a.price.compareTo(b.price));
+
+    String formatPrice(double value) =>
+        value.toStringAsFixed(0);
+
+    String formatAmount(double value) {
+      if (value >= 1000000) {
+        return '\$${(value / 1000000).toStringAsFixed(2)}M';
+      }
+      if (value >= 1000) {
+        return '\$${(value / 1000).toStringAsFixed(1)}K';
+      }
+      return '\$${value.toStringAsFixed(0)}';
+    }
+
+    final bins = <Map<String, dynamic>>[];
+
+    if (events.isNotEmpty) {
+      final minPrice = events.first.price;
+      final maxPrice = events.last.price;
+      final range = maxPrice - minPrice;
+      final binSize = range > 0 ? range / 8 : 1.0;
+
+      for (int i = 0; i < 9; i++) {
+        final lower = minPrice + binSize * i;
+        final upper = i == 8
+            ? double.infinity
+            : minPrice + binSize * (i + 1);
+
+        final matching = events.where((event) =>
+            event.price >= lower && event.price < upper);
+
+        final longTotal = matching
+            .where((event) => event.isLongLiquidation)
+            .fold<double>(0, (sum, event) => sum + event.total);
+
+        final shortTotal = matching
+            .where((event) => !event.isLongLiquidation)
+            .fold<double>(0, (sum, event) => sum + event.total);
+
+        final count = matching.length;
+
+        if (count > 0) {
+          bins.add({
+            'price': lower,
+            'long': longTotal,
+            'short': shortTotal,
+            'count': count,
+          });
+        }
+      }
+    }
+
+    final maxTotal = bins.fold<double>(0, (maximum, bin) {
+      final total =
+          (bin['long'] as double) + (bin['short'] as double);
+      return total > maximum ? total : maximum;
+    });
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.waterfall_chart, color: gold),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'LİKİDASYON DAĞILIMI',
+                  style: TextStyle(
+                    color: gold,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(width: 5),
-            const Text('Long tasfiyesi', style: TextStyle(fontSize: 11)),
-            const SizedBox(width: 14),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Binance canlı akışında gözlenen son tasfiye olayları.',
+            style: TextStyle(color: muted, fontSize: 10),
+          ),
+          const SizedBox(height: 16),
+
+          if (currentPrice > 0)
             Container(
-              width: 9,
-              height: 9,
-              decoration: const BoxDecoration(
-                color: Colors.greenAccent,
-                shape: BoxShape.circle,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: gold.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: gold.withValues(alpha: 0.3),
+                ),
               ),
-            ),
-            const SizedBox(width: 5),
-            const Text('Short tasfiyesi', style: TextStyle(fontSize: 11)),
-          ],
-        ),
-
-        const SizedBox(height: 14),
-
-        ...bins.reversed.map((bin) {
-          final longValue = bin['long'] as double;
-          final shortValue = bin['short'] as double;
-          final total = longValue + shortValue;
-          final count = bin['count'] as int;
-          final widthFactor = maxTotal > 0 ? total / maxTotal : 0.0;
-
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 15),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '\$${formatPrice(bin['price'] as double)}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '$count olay',
-                      style: TextStyle(color: muted, fontSize: 11),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      formatAmount(total),
-                      style: const TextStyle(
+              child: Row(
+                children: [
+                  const Icon(Icons.currency_bitcoin, color: gold),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'GÜNCEL BTC FİYATI',
+                      style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 7),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    height: 13,
-                    width: double.infinity,
-                    color: Colors.white10,
-                    child: FractionallySizedBox(
-                      alignment: Alignment.centerLeft,
-                      widthFactor: widthFactor.clamp(0.0, 1.0),
-                      child: Row(
-                        children: [
-                          if (total > 0)
-                            Expanded(
-                              flex: longValue > 0
-                                  ? (longValue * 1000 / total).round().clamp(1, 1000)
-                                  : 0,
-                              child: Container(color: Colors.redAccent),
-                            ),
-                          if (total > 0)
-                            Expanded(
-                              flex: shortValue > 0
-                                  ? (shortValue * 1000 / total).round().clamp(1, 1000)
-                                  : 0,
-                              child: Container(color: Colors.greenAccent),
-                            ),
-                        ],
-                      ),
+                  ),
+                  Text(
+                    '\$${formatPrice(currentPrice)}',
+                    style: const TextStyle(
+                      color: gold,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                ],
+              ),
+            ),
+
+          const SizedBox(height: 16),
+
+          const Row(
+            children: [
+              Icon(Icons.circle, color: red, size: 9),
+              SizedBox(width: 5),
+              Text('Long tasfiyesi', style: TextStyle(fontSize: 10)),
+              SizedBox(width: 14),
+              Icon(Icons.circle, color: green, size: 9),
+              SizedBox(width: 5),
+              Text('Short tasfiyesi', style: TextStyle(fontSize: 10)),
+            ],
+          ),
+
+          const SizedBox(height: 16),
+
+          if (events.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: Column(
                   children: [
-                    Text(
-                      'Long: ${formatAmount(longValue)}',
-                      style: const TextStyle(
-                        color: Colors.redAccent,
-                        fontSize: 10,
-                      ),
+                    Icon(
+                      Icons.bar_chart,
+                      color: muted,
+                      size: 35,
                     ),
+                    SizedBox(height: 10),
                     Text(
-                      'Short: ${formatAmount(shortValue)}',
-                      style: const TextStyle(
-                        color: Colors.greenAccent,
-                        fontSize: 10,
+                      'Henüz tasfiye olayı alınmadı.',
+                      style: TextStyle(
+                        color: muted,
+                        fontSize: 11,
                       ),
                     ),
                   ],
+                ),
+              ),
+            )
+          else ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Gözlenen fiyat aralığı',
+                  style: TextStyle(color: muted, fontSize: 10),
+                ),
+                Text(
+                  '\$${formatPrice(events.first.price)} - '
+                  '\$${formatPrice(events.last.price)}',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ],
             ),
-          );
-        }),
+            const SizedBox(height: 14),
 
-        const Divider(color: Colors.white12),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Icon(Icons.info_outline, color: muted, size: 16),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                'Bu grafik yalnızca alınan son tasfiye bildirimlerini gösterir. '
-                'Tüm piyasa likidasyonlarını veya gelecekteki tasfiye seviyelerini göstermez.',
-                style: TextStyle(
-                  color: muted,
-                  fontSize: 10,
+            ...bins.reversed.map((bin) {
+              final longValue = bin['long'] as double;
+              final shortValue = bin['short'] as double;
+              final total = longValue + shortValue;
+              final count = bin['count'] as int;
+
+              final widthFactor = maxTotal > 0
+                  ? (total / maxTotal).clamp(0.0, 1.0).toDouble()
+                  : 0.0;
+
+              final longFlex = longValue > 0
+                  ? (longValue / total * 1000)
+                      .round()
+                      .clamp(1, 1000)
+                      .toInt()
+                  : 0;
+
+              final shortFlex = shortValue > 0
+                  ? (shortValue / total * 1000)
+                      .round()
+                      .clamp(1, 1000)
+                      .toInt()
+                  : 0;
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '\$${formatPrice(bin['price'] as double)}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '$count olay',
+                          style: TextStyle(
+                            color: muted,
+                            fontSize: 10,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          formatAmount(total),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 7),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(5),
+                      child: Container(
+                        height: 12,
+                        width: double.infinity,
+                        color: Colors.white10,
+                        child: FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: widthFactor,
+                          child: Row(
+                            children: [
+                              if (longFlex > 0)
+                                Expanded(
+                                  flex: longFlex,
+                                  child: Container(color: red),
+                                ),
+                              if (shortFlex > 0)
+                                Expanded(
+                                  flex: shortFlex,
+                                  child: Container(color: green),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Row(
+                      mainAxisAlignment:
+                          MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Long: ${formatAmount(longValue)}',
+                          style: const TextStyle(
+                            color: red,
+                            fontSize: 9,
+                          ),
+                        ),
+                        Text(
+                          'Short: ${formatAmount(shortValue)}',
+                          style: const TextStyle(
+                            color: green,
+                            fontSize: 9,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-              ),
-            ),
+              );
+            }),
           ],
-        ),
-      ],
-    ),
-  );
-}
+
+          const Divider(color: Colors.white12),
+          const SizedBox(height: 8),
+          const Text(
+            'Bilgi: Bu grafik yalnızca alınan son Binance tasfiye '
+            'bildirimlerini gösterir. Tüm piyasanın eksiksiz '
+            'likidasyon haritası veya geleceğe yönelik tahmin değildir.',
+            style: TextStyle(
+              color: muted,
+              fontSize: 9,
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
 
   Widget liquidationPanel() {
   final longEvents = liquidationEvents
