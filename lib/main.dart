@@ -72,6 +72,31 @@ List<double> calculateEMA(List<Candle> candles, int period) {
 
   return emaValues;
 }
+double calculateRSI(List<Candle> candles, int period) {
+  if (candles.length <= period) return 0;
+
+  double gains = 0;
+  double losses = 0;
+
+  for (int i = 1; i <= period; i++) {
+    final difference =
+        candles[i].close - candles[i - 1].close;
+
+    if (difference > 0) {
+      gains += difference;
+    } else {
+      losses += difference.abs();
+    }
+  }
+
+  double averageGain = gains / period;
+  double averageLoss = losses / period;
+
+  if (averageLoss == 0) return 100;
+
+  final rs = averageGain / averageLoss;
+  return 100 - (100 / (1 + rs));
+}
 class Dashboard extends StatefulWidget {
   const Dashboard({super.key});
 
@@ -90,6 +115,7 @@ class _DashboardState extends State<Dashboard> {
   bool candlesLoading = false;
   List<double> ema9 = [];
   List<double> ema21 = [];
+  double rsi = 0;
   String candleError = '';
   Timer? candleTimer;
   int candleRequestId = 0;
@@ -215,6 +241,7 @@ class _DashboardState extends State<Dashboard> {
 
   ema9 = calculateEMA(candles, 9);
   ema21 = calculateEMA(candles, 21);
+  rsi = calculateRSI(candles, 14);
 
   candlesLoading = false;
   candleError = '';
@@ -673,10 +700,11 @@ class _DashboardState extends State<Dashboard> {
             title: 'RSI (14)',
             detail: 'Göreceli güç endeksi',
           ),
-          const Indicator(
-            title: 'MACD',
-            detail: 'Trend ve momentum',
-          ),
+          Indicator(
+  title: 'RSI (14)',
+  detail: 'Göreceli güç endeksi',
+  value: rsi.toStringAsFixed(2),
+),
           Indicator(
   title: 'EMA 9 / 21',
   detail: 'Üssel hareketli ortalama',
