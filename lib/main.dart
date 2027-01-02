@@ -1,4 +1,3 @@
-
 import 'dart:async';
 import 'dart:convert';
 
@@ -457,7 +456,7 @@ class _DashboardState extends State<Dashboard> {
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [Color(0xFF1A2637), panel],
@@ -492,7 +491,7 @@ class _DashboardState extends State<Dashboard> {
               ),
             ],
           ),
-          const SizedBox(height: 25),
+          const SizedBox(height: 10),
           const Text(
             'ANLIK BTC FİYATI',
             style: TextStyle(color: muted, fontSize: 10),
@@ -507,7 +506,7 @@ class _DashboardState extends State<Dashboard> {
                       ? 'Yükleniyor...'
                       : '${money(price)} USDT',
                   style: const TextStyle(
-                    fontSize: 27,
+                    fontSize: 22,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -535,7 +534,7 @@ class _DashboardState extends State<Dashboard> {
               fontSize: 10,
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 10),
           const Divider(color: Colors.white12),
           const SizedBox(height: 10),
           Row(
@@ -661,7 +660,7 @@ class _DashboardState extends State<Dashboard> {
           ),
           const SizedBox(height: 15),
           SizedBox(
-            height: 210,
+            height: 340,
             width: double.infinity,
             child: candles.isNotEmpty
                 ? CustomPaint(
