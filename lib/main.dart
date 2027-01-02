@@ -131,6 +131,7 @@ class LiquidationEvent {
       time: DateTime.fromMillisecondsSinceEpoch(
         int.parse(json['E'].toString()),
       ),
+      
     );
   }
 }
@@ -243,6 +244,7 @@ MacdData calculateMACD(List<Candle> candles) {
 
 class Dashboard extends StatefulWidget {
   const Dashboard({super.key});
+
 
   @override
   State<Dashboard> createState() => _DashboardState();
@@ -660,6 +662,13 @@ void _handleLiquidationDisconnect() {
 
   @override
   Widget build(BuildContext context) {
+    final pages = [
+      panelPage(),
+      signalsPage(),
+      liquidationPage(),
+      settingsPage(),
+    ];
+
     return Scaffold(
       body: SafeArea(
         child: RefreshIndicator(
@@ -673,29 +682,9 @@ void _handleLiquidationDisconnect() {
               loadOrderBook(),
             ]);
           },
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.only(bottom: 20),
-            children: [
-              header(),
-              market(),
-              timeButtons(),
-              chart(),
-              direction(),
-              indicators(),
-              futuresPanel(),
-              orderBookPanel(),
-              liquidationPanel(),
-              liquidationHeatmapPanel(),
-              const Padding(
-                padding: EdgeInsets.all(20),
-                child: Text(
-                  'BTC SİNYAL • EĞİTİM VE PİYASA ANALİZİ',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: muted, fontSize: 9),
-                ),
-              ),
-            ],
+          child: IndexedStack(
+            index: selectedTab,
+            children: pages,
           ),
         ),
       ),
@@ -704,33 +693,29 @@ void _handleLiquidationDisconnect() {
         indicatorColor: gold.withValues(alpha: 0.15),
         selectedIndex: selectedTab,
         onDestinationSelected: (value) {
-          setState(() => selectedTab = value);
-
-          if (value != 0) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Bu bölüm sonraki geliştirme aşamasında hazırlanacak.',
-                ),
-              ),
-            );
-          }
+          setState(() {
+            selectedTab = value;
+          });
         },
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.dashboard_outlined),
+            selectedIcon: Icon(Icons.dashboard),
             label: 'Panel',
           ),
           NavigationDestination(
             icon: Icon(Icons.bolt_outlined),
+            selectedIcon: Icon(Icons.bolt),
             label: 'Sinyaller',
           ),
           NavigationDestination(
-            icon: Icon(Icons.waterfall_chart),
+            icon: Icon(Icons.waterfall_chart_outlined),
+            selectedIcon: Icon(Icons.waterfall_chart),
             label: 'Likidasyon',
           ),
           NavigationDestination(
             icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
             label: 'Ayarlar',
           ),
         ],
@@ -738,55 +723,240 @@ void _handleLiquidationDisconnect() {
     );
   }
 
-  Widget header() {
-    return Padding(
-      padding: const EdgeInsets.all(18),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: gold.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(13),
-            ),
-            child: const Icon(
-              Icons.currency_bitcoin,
+  Widget panelPage() {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 20),
+      children: [
+        header(),
+        market(),
+        timeButtons(),
+        chart(),
+        futuresPanel(),
+        orderBookPanel(),
+        const Padding(
+          padding: EdgeInsets.all(20),
+          child: Text(
+            'BTC SİNYAL • EĞİTİM VE PİYASA ANALİZİ',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: muted, fontSize: 9),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget signalsPage() {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 20),
+      children: [
+        header(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Text(
+            'TEKNİK GÖSTERGE MERKEZİ',
+            style: TextStyle(
               color: gold,
-              size: 30,
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
             ),
           ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'BTC SİNYAL',
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.2,
+        ),
+        timeButtons(),
+        direction(),
+        indicators(),
+        Container(
+          margin: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            color: panel,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Text(
+            'Bu ekran teknik göstergelerin mevcut değerlerini '
+            'eğitim amacıyla gösterir. Göstergeler tek başına '
+            'gelecekteki fiyat hareketini kesin olarak belirlemez.',
+            style: TextStyle(
+              color: muted,
+              fontSize: 10,
+              height: 1.5,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget liquidationPage() {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 20),
+      children: [
+        header(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Text(
+            'LİKİDASYON MERKEZİ',
+            style: TextStyle(
+              color: gold,
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        liquidationPanel(),
+        liquidationHeatmapPanel(),
+      ],
+    );
+  }
+
+  Widget settingsPage() {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 20),
+      children: [
+        header(),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            'UYGULAMA AYARLARI',
+            style: TextStyle(
+              color: gold,
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: panel,
+            borderRadius: BorderRadius.circular(15),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'BAĞLANTI DURUMU',
+                style: TextStyle(
+                  color: gold,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 18),
+              settingsRow(
+                'Binance piyasa verisi',
+                connected ? 'Bağlı' : 'Bağlantı yok',
+                connected ? green : red,
+              ),
+              settingsRow(
+                'Likidasyon WebSocket',
+                liquidationConnected ? 'Bağlı' : 'Bağlantı yok',
+                liquidationConnected ? green : red,
+              ),
+              settingsRow(
+                'Grafik zaman dilimi',
+                timeframe,
+                gold,
+              ),
+              settingsRow(
+                'Piyasa yenileme',
+                '5 saniye',
+                muted,
+              ),
+              settingsRow(
+                'Grafik yenileme',
+                '15 saniye',
+                muted,
+              ),
+              const Divider(color: Colors.white12, height: 28),
+              const Text(
+                'VERİ KAYNAĞI',
+                style: TextStyle(
+                  color: gold,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Binance Futures herkese açık piyasa verileri '
+                'kullanılmaktadır.',
+                style: TextStyle(
+                  color: muted,
+                  fontSize: 10,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: gold,
+                    foregroundColor: Colors.black,
                   ),
+                  onPressed: () async {
+                    await Future.wait([
+                      loadMarketData(),
+                      loadCandles(),
+                      loadFuturesData(),
+                      loadOrderBook(),
+                    ]);
+                  },
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('TÜM VERİLERİ YENİLE'),
                 ),
-                Text(
-                  'PRO ANALİZ PLATFORMU',
-                  style: TextStyle(color: muted, fontSize: 9),
-                ),
-              ],
+              ),
+            ],
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.all(20),
+          child: Text(
+            'BTC SİNYAL\nEğitim ve piyasa analiz uygulaması',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: muted,
+              fontSize: 10,
+              height: 1.6,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget settingsRow(String title, String value, Color color) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: const TextStyle(
+                color: muted,
+                fontSize: 11,
+              ),
             ),
           ),
           Text(
-            connected ? '● CANLI' : '● BAĞLANIYOR',
+            value,
             style: TextStyle(
-              color: connected ? green : gold,
+              color: color,
+              fontSize: 11,
               fontWeight: FontWeight.bold,
-              fontSize: 10,
             ),
           ),
         ],
       ),
     );
   }
+
 
   Widget market() {
     final changeColor = (change ?? 0) >= 0 ? green : red;
