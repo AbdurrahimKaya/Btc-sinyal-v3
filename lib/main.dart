@@ -316,7 +316,29 @@ bool liquidationConnecting = false;
     loadCandles();
     loadFuturesData();
     loadOrderBook();
-    Future<void> connectLiquidationStream() async {
+    
+
+    refreshTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => loadMarketData(),
+    );
+
+    candleTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => loadCandles(),
+    );
+
+    futuresTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => loadFuturesData(),
+    );
+
+    orderBookTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => loadOrderBook(),
+    );
+  }
+Future<void> connectLiquidationStream() async {
   if (liquidationConnecting || liquidationConnected) return;
 
   liquidationConnecting = true;
@@ -392,28 +414,6 @@ void _handleLiquidationDisconnect() {
     connectLiquidationStream,
   );
 }
-
-    refreshTimer = Timer.periodic(
-      const Duration(seconds: 5),
-      (_) => loadMarketData(),
-    );
-
-    candleTimer = Timer.periodic(
-      const Duration(seconds: 15),
-      (_) => loadCandles(),
-    );
-
-    futuresTimer = Timer.periodic(
-      const Duration(seconds: 15),
-      (_) => loadFuturesData(),
-    );
-
-    orderBookTimer = Timer.periodic(
-      const Duration(seconds: 10),
-      (_) => loadOrderBook(),
-    );
-  }
-
   @override
   void dispose() {
     liquidationReconnectTimer?.cancel();
@@ -1559,7 +1559,7 @@ void _handleLiquidationDisconnect() {
     ),
   );
 }
-
+}
 class CandlePainter extends CustomPainter {
   final List<Candle> candles;
   final List<double> ema9;
